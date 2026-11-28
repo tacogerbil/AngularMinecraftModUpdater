@@ -4,6 +4,7 @@ import { FilesService } from '../../services/files.service';
 import { VersionsService } from '../../services/versions.service';
 import { LoaderService } from '../../services/loader.service';
 import { CurseforgeSupportService } from '../../services/curseforgeSupport.service';
+import { PackModeService } from '../../services/packMode.service';
 import { ModrinthService } from '../../services/modrinth.service';
 import { CurseforgeService } from '../../services/curseforge.service';
 import { GitHubService } from '../../services/github.service';
@@ -25,6 +26,7 @@ describe('ModPanelComponent', () => {
         VersionsService,
         LoaderService,
         CurseforgeSupportService,
+        PackModeService,
         ModrinthService,
         CurseforgeService,
         GitHubService,
@@ -249,6 +251,11 @@ describe('ModPanelComponent', () => {
       spyOn(modrinthService, 'getVersionFromHash').and.returnValue(
         of({ error: { message: 'Server down', status: 503 } })
       );
+      // The CurseForge fallback runs after a Modrinth miss: keep it offline
+      spyOn(
+        TestBed.inject(CurseforgeService),
+        'getFileFromBuffer'
+      ).and.returnValue(of({ error: { message: 'Not found', status: 404 } }));
 
       await component.processFile(file, {
         version: '1.21.1',
@@ -333,6 +340,64 @@ describe('ModPanelComponent', () => {
           done();
         }, 350);
       });
+    });
+  });
+
+  describe('modSections', () => {
+    const mkMod = (
+      id: string,
+      type: string,
+      environment?: any,
+      isDependency = false
+    ) =>
+      ({
+        project: { id, title: id, project_type: type },
+        versions: [],
+        isDependency,
+        environment
+      }) as any;
+
+    it('groups primary mods by environment, skips empty groups and dependencies', () => {
+      component.availableMods = [
+        mkMod('a', 'mod', 'client-side'),
+        mkMod('b', 'mod', 'client-server'),
+        mkMod('c', 'shader', 'client-side'),
+        mkMod('d', 'mod', 'client-side', true)
+      ];
+      const sections = component.modSections;
+      expect(sections.map((s) => s.key)).toEqual([
+        'client-side',
+        'client-server',
+        'other'
+      ]);
+      expect(sections[0].mods.map((m) => m.project.id)).toEqual(['a']);
+    });
+
+    it('shows the unknown section only when it has mods', () => {
+      component.availableMods = [mkMod('a', 'mod')];
+      expect(component.modSections.map((s) => s.key)).toEqual(['unknown']);
+    });
+
+    it('downloadGroup zips only the files of that group', () => {
+      const withFile = (m: any, name: string) => {
+        m.versions = [
+          {
+            selected: true,
+            files: [{ primary: true, filename: name, url: 'https://x/' + name }]
+          }
+        ];
+        return m;
+      };
+      component.availableMods = [
+        withFile(mkMod('a', 'mod', 'client-side'), 'a.jar'),
+        withFile(mkMod('b', 'mod', 'client-server'), 'b.jar')
+      ];
+      const spy = spyOn(component, 'downloadMultiple');
+      component.downloadGroup('client-side');
+      expect(spy).toHaveBeenCalledWith(
+        [jasmine.objectContaining({ filename: 'a.jar' })],
+        'client-side.zip'
+      );
     });
   });
 });

@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { FilesService } from './services/files.service';
 import { VersionsService } from './services/versions.service';
 import { LoaderService } from './services/loader.service';
+import { PackModeService } from './services/packMode.service';
 import { Meta, Title } from '@angular/platform-browser';
 import { CurseforgeSupportService } from './services/curseforgeSupport.service';
 
@@ -13,7 +14,8 @@ import { CurseforgeSupportService } from './services/curseforgeSupport.service';
     FilesService,
     VersionsService,
     LoaderService,
-    CurseforgeSupportService
+    CurseforgeSupportService,
+    PackModeService
   ],
   standalone: false
 })

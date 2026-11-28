@@ -91,9 +91,20 @@
             </button>
           </div>
         </div>
-        @if (primaryMods.length > 0) {
+        @for (section of modSections; track section.key) {
+          <div class="flex items-center justify-between pt-4">
+            <p class="text-lg font-bold dark:text-slate-100">
+              {{ section.title }} ({{ section.mods.length }})
+            </p>
+            <button
+              (click)="downloadGroup(section.key)"
+              class="rounded-lg bg-white px-3 py-1 text-sm ring-1 ring-inset ring-gray-300 hover:underline dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-500"
+            >
+              Download all
+            </button>
+          </div>
           <app-mod-list
-            [mods]="primaryMods"
+            [mods]="section.mods"
             [view]="availableModsView"
             [order]="order"
           />
@@ -129,7 +140,7 @@
             </svg>
             <button
               (click)="downloadUpdated()"
-              class="flex items-center gap-x-2 rounded-lg bg-white py-1 px-2 hover:underline dark:bg-slate-800 dark:text-slate-200"
+              class="flex items-center gap-x-2 rounded-lg bg-white px-2 py-1 hover:underline dark:bg-slate-800 dark:text-slate-200"
             >
               Download Updated
             </button>
@@ -152,7 +163,7 @@
             </svg>
             <button
               (click)="showScriptGenerator = true"
-              class="flex items-center gap-x-2 rounded-lg bg-white py-1 px-2 hover:underline dark:bg-slate-800 dark:text-slate-200"
+              class="flex items-center gap-x-2 rounded-lg bg-white px-2 py-1 hover:underline dark:bg-slate-800 dark:text-slate-200"
             >
               Generate Script
             </button>
@@ -160,7 +171,7 @@
           <span class="flex items-center">
             <button
               (click)="downloadAll()"
-              class="flex items-center gap-x-2 rounded-lg bg-white py-1 px-2 hover:underline dark:bg-slate-800 dark:text-slate-200"
+              class="flex items-center gap-x-2 rounded-lg bg-white px-2 py-1 hover:underline dark:bg-slate-800 dark:text-slate-200"
             >
               Download All
             </button>
@@ -182,6 +193,13 @@
           </span>
         </div>
       </section>
+    }
+    @if (manualDownloads.length > 0) {
+      <app-mod-info-section
+        [title]="'Download manually (no direct download link)'"
+        [mods]="manualDownloads"
+        [type]="'warning'"
+      />
     }
     @if (unavailableMods.length > 0) {
       <app-mod-info-section

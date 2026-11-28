@@ -1,0 +1,8 @@
+services:
+  mod-updater:
+    build: .
+    image: mod-updater:latest
+    container_name: mod-updater
+    ports:
+      - "8080:8080"
+    restart: unless-stopped

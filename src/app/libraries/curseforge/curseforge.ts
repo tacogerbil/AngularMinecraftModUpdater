@@ -13,6 +13,12 @@ import { AnnotatedError, BaseApiProvider } from '../BaseApiProvider';
 import { BatchQueue } from '../BatchQueue';
 
 /**
+ * The API answers the CORS preflight of `/fingerprints` with 405, so nginx
+ * relays this one endpoint same-origin (see nginx.conf).
+ */
+export const CURSEFORGE_FINGERPRINTS_URL = '/cf-api/v1/fingerprints';
+
+/**
  * Wrapper around the Curseforge API.
  *
  * @link https://docs.curseforge.com/rest-api/
@@ -142,7 +148,7 @@ export class Curseforge extends BaseApiProvider {
             exactMatches: { file: CurseforgeFile; id: number }[];
           }>
         >(
-          `${this.curseforgeAPIUrl}fingerprints`,
+          CURSEFORGE_FINGERPRINTS_URL,
           { fingerprints: uniqueFingerprints },
           { headers: this.headers, observe: 'response' }
         )

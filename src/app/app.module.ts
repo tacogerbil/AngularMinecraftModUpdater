@@ -30,7 +30,9 @@ import { ProjectTypeLabelComponent } from './components/mod-card/project-type-la
 import { LoadingIndicatorComponent } from './components/loading-indicator/loading-indicator.component';
 import { DropdownComponent } from './components/dropdown/dropdown.component';
 import { ModListComponent } from './components/mod-list/mod-list.component';
+import { PackModeSelectorComponent } from './components/pack-mode-selector/pack-mode-selector.component';
 import { ModInfoSectionComponent } from './components/mod-info-section/mod-info-section.component';
+import { DependencyMapComponent } from './components/dependency-map/dependency-map.component';
 import { ScriptGeneratorComponent } from './components/mod-panel/script-generator/script-generator.component';
 
 @NgModule({
@@ -55,7 +57,9 @@ import { ScriptGeneratorComponent } from './components/mod-panel/script-generato
     DropdownComponent,
     ModListComponent,
     ModInfoSectionComponent,
-    ScriptGeneratorComponent
+    ScriptGeneratorComponent,
+    PackModeSelectorComponent,
+    DependencyMapComponent
   ],
   bootstrap: [AppComponent],
   imports: [

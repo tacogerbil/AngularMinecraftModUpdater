@@ -40,6 +40,28 @@ import { GitHubService } from '../../services/github.service';
 import { InteroperabilityService } from '../../services/interoperability.service';
 import { CurseforgeFile } from '../../libraries/curseforge/types.curseforge';
 import { CurseforgeSupportService } from '../../services/curseforgeSupport.service';
+import { DependencyInputService } from '../../services/dependency-input.service';
+import { PackMode, PackModeService } from '../../services/packMode.service';
+import {
+  CurseforgePackService,
+  PackHashItem
+} from '../../services/curseforge-pack.service';
+import {
+  CurseforgeManifest,
+  notFoundMessage
+} from '../../libraries/curseforge/cf-pack';
+import { readCurseforgeManifest } from '../../libraries/curseforge/cf-pack-reader';
+import {
+  KeptPackMod,
+  ManualPackFile
+} from '../../libraries/curseforge/cf-pack-results';
+import {
+  classifyEnvironment,
+  Environment,
+  groupByResultGroup,
+  ResultGroup
+} from '../../libraries/environment/environment';
+import { toProxiedUrl } from '../../libraries/cdn-proxy';
 
 export enum SortOption {
   Default = 'Default Order',
@@ -55,7 +77,25 @@ export interface Mod {
   project: ModrinthProject;
   isDependency: boolean;
   originalFile?: File;
+  environment?: Environment;
 }
+/** True for dropped json files (modpack manifests). */
+const isJsonManifest = (file: File) =>
+  file.type === 'application/json' || file.name.endsWith('.json');
+
+export interface ModSection {
+  key: ResultGroup;
+  title: string;
+  mods: Mod[];
+}
+
+const SECTION_TITLES: [ResultGroup, string][] = [
+  ['client-side', 'Client-side'],
+  ['client-server', 'Client-server'],
+  ['unknown', 'Unknown environment'],
+  ['other', 'Resource packs / shaders / datapacks']
+];
+
 export interface UnavailableMod {
   file: File;
   project_url: string;
@@ -79,6 +119,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   unavailableMods: UnavailableMod[] = []; // Stores all mods that are not available for the selected mc version
   invalidLoaderMods: UnavailableMod[] = []; // Stores all mods that are not available for the selected loader
   unresolvedMods: UnresolvedMod[] = []; // Stores all mods that could not be resolved (network error, etc.)
+  manualDownloads: UnavailableMod[] = []; // CurseForge pack files with no direct download link
 
   loading = false; // Whether the site is currently processing mods
   loadingPercent: number = 1; //
@@ -95,12 +136,14 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   mcVersions: MinecraftVersion[] = [];
   loader!: Loader;
   curseforgeSupport: boolean = false;
+  packMode: PackMode = PackMode.update;
   availableModsView: View = window.innerWidth < 1200 ? View.Grid : View.List;
   showScriptGenerator: boolean = false;
   filesSubscription!: Subscription;
   versionsSubscription!: Subscription;
   loaderSubscription!: Subscription;
   curseforgeSupscription!: Subscription;
+  packModeSubscription!: Subscription;
   private finishedSubscription?: Subscription;
   private percentSubscription?: Subscription;
 
@@ -110,6 +153,9 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   private versionsService = inject(VersionsService);
   private loaderService = inject(LoaderService);
   private curseforgeSupportService = inject(CurseforgeSupportService);
+  private packModeService = inject(PackModeService);
+  private dependencyInput = inject(DependencyInputService);
+  private curseforgePacks = inject(CurseforgePackService);
   private http = inject(HttpClient);
   private modrinth = inject(ModrinthService);
   private curseforge = inject(CurseforgeService);
@@ -134,6 +180,16 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     return this.filteredAvailableMods.filter((mod) => mod.isDependency);
   }
 
+  /** Non-empty result sections (by environment / project type) for the template. */
+  get modSections(): ModSection[] {
+    const groups = groupByResultGroup(this.primaryMods);
+    return SECTION_TITLES.map(([key, title]) => ({
+      key,
+      title,
+      mods: groups[key]
+    })).filter((section) => section.mods.length > 0);
+  }
+
   /**
    * Resets all lists
    */
@@ -142,6 +198,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     this.unavailableMods = [];
     this.invalidLoaderMods = [];
     this.unresolvedMods = [];
+    this.manualDownloads = [];
     this.processedFilesNames = [];
     this.transientErrorFiles.clear();
     this.toProcess = [];
@@ -190,6 +247,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       this.curseforgeSupportService.support.subscribe((support) => {
         this.curseforgeSupport = support;
       });
+    this.packModeSubscription = this.packModeService.packMode.subscribe(
+      (mode) => {
+        this.packMode = mode;
+      }
+    );
   }
 
   ngOnDestroy() {
@@ -198,6 +260,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     this.versionsSubscription.unsubscribe();
     this.loaderSubscription.unsubscribe();
     this.curseforgeSupscription.unsubscribe();
+    this.packModeSubscription.unsubscribe();
     this.finishedSubscription?.unsubscribe();
     this.percentSubscription?.unsubscribe();
   }
@@ -266,11 +329,13 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * @param file The file to process
    * @param mcVersion The selected minecraft version
    * @param hash The hash of the file
+   * @param cfFile The already resolved CurseForge file (CurseForge pack items)
    */
   async processFile(
     file: File,
     mcVersion: MinecraftVersion,
-    hash?: string
+    hash?: string,
+    cfFile?: CurseforgeFile
   ): Promise<boolean> {
     const reader = new FileReader();
     let fileHash: string;
@@ -312,37 +377,16 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         return true;
       }
 
-      // If Curseforge support is not enabled return false
-      if (!this.curseforgeSupport) {
-        if (
-          !this.invalidLoaderMods.some((m) => m.file.name === file.name) &&
-          !this.unavailableMods.some((m) => m.file.name === file.name)
-        ) {
-          const transientError = this.transientErrorFiles.get(file.name);
-          this.unresolvedMods.push({
-            file,
-            slug: undefined,
-            annotation: transientError ?? {
-              error: {
-                status: 404,
-                message: 'Mod/Hash not found on Modrinth'
-              }
-            }
-          });
-        }
-        return false;
+      // If Modrinth fails, try Curseforge: by fingerprint for dropped files,
+      // directly for CurseForge pack items
+      const canTryCurseforge =
+        this.curseforgeSupport && (fileBuffer != null || cfFile != null);
+      if (canTryCurseforge) {
+        const curseforgeResult = cfFile
+          ? await this.tryCurseforgeFile(cfFile, file, mcVersion)
+          : await this.tryCurseforge(fileBuffer!, file, mcVersion);
+        if (curseforgeResult) return true;
       }
-
-      // Currently always disabled due to CORS issues.
-      // If Modrinth fails, and we have the file buffer, try Curseforge
-      // if (fileBuffer) {
-      //   const curseforgeResult = await this.tryCurseforge(
-      //     fileBuffer,
-      //     file,
-      //     mcVersion
-      //   );
-      //   if (curseforgeResult) return true;
-      // }
 
       if (
         !this.invalidLoaderMods.some((m) => m.file.name === file.name) &&
@@ -355,7 +399,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
           annotation: transientError ?? {
             error: {
               status: 404,
-              message: 'Mod/Hash not found on Modrinth or Curseforge'
+              message: notFoundMessage(canTryCurseforge)
             }
           }
         });
@@ -426,7 +470,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Attempts to process the file using Curseforge API
+   * Attempts to process the file using Curseforge API (fingerprint lookup)
    * @param fileBuffer The file buffer
    * @param file The file to process
    * @param mcVersion The selected minecraft version
@@ -445,6 +489,22 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       return false;
     }
 
+    return this.tryCurseforgeFile(curseforgeFile, file, mcVersion);
+  }
+
+  /**
+   * Processes a file whose CurseForge file is already known (loader and
+   * version checks, target files, changelog, adds it to the results).
+   * @param curseforgeFile The resolved CurseForge file
+   * @param file The file to process
+   * @param mcVersion The selected minecraft version
+   * @private
+   */
+  private async tryCurseforgeFile(
+    curseforgeFile: CurseforgeFile,
+    file: File,
+    mcVersion: MinecraftVersion
+  ): Promise<boolean> {
     const mod = await firstValueFrom(
       this.curseforge.getMod(curseforgeFile.modId)
     );
@@ -534,11 +594,16 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       modrinthVersions[0].changelog = changelog;
     }
 
+    // Curseforge projects carry made-up side defaults: classify by file tags
     this.addToAvailableMods(
       modrinthProject,
       modrinthVersions,
       modrinthVersion,
-      file
+      file,
+      classifyEnvironment({
+        projectType: modrinthProject.project_type,
+        cfGameVersions: curseforgeFile.gameVersions
+      })
     );
     return true;
   }
@@ -590,11 +655,16 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       modInfo.project.id
     );
 
+    // Only a side the repo config states explicitly counts
     this.addToAvailableMods(
       modrinthProject,
       modrinthVersions,
       installedVersion,
-      file
+      file,
+      classifyEnvironment({
+        projectType: modrinthProject.project_type,
+        modrinthServerSide: modInfo.config.server
+      })
     );
     return true;
   }
@@ -684,13 +754,19 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * @param versionsData The versions data
    * @param versionData The version data
    * @param original_file The original file that was processed (optional)
+   * @param environment Client/server classification. Defaults to the one of
+   * the (real Modrinth) project; pass it for converted Curseforge/GitHub projects.
    * @private
    */
   private addToAvailableMods(
     projectData: ModrinthProject,
     versionsData: ModrinthVersion[],
     versionData: ModrinthVersion,
-    original_file?: File
+    original_file?: File,
+    environment: Environment = classifyEnvironment({
+      projectType: projectData.project_type,
+      modrinthServerSide: projectData.server_side
+    })
   ) {
     const annotatedVersions = this.annotateVersionStatus(
       versionData,
@@ -702,7 +778,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         versions: annotatedVersions,
         project: projectData,
         isDependency: false,
-        originalFile: original_file
+        originalFile: original_file,
+        environment
       });
     }
     if (original_file) {
@@ -975,20 +1052,21 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   async updateMods(): Promise<
     [boolean, Observable<boolean>, Observable<number>]
   > {
+    this.dependencyInput.remember(this.files); // the dependency map reads them later
     this.filterProcessed(); // Remove already processed files
     this.transientErrorFiles.clear();
     let mcVersion: MinecraftVersion = this.mcVersions.find((v) => v.selected)!; // Get the selected version
 
-    // Process modpack manifests (.json). Manifests get all their mods updated, .mrpacks are updated as one.
-    const isJsonManifest = (file: File) =>
-      file.type === 'application/json' || file.name.endsWith('.json');
+    // CurseForge packs (manifest.json or pack .zip) are handled apart from Modrinth ones
+    const curseforgePacks = await this.findCurseforgePacks();
+    const packFiles = new Set(curseforgePacks.map((pack) => pack.file));
 
-    const modpackFiles = this.files.filter(isJsonManifest);
-    const modHashes: Array<{
-      hash: string;
-      name: string;
-      modpackFile: string;
-    }> = [];
+    // Process modpack manifests (.json). Manifests get all their mods updated, .mrpacks are updated as one.
+    const modpackFiles = this.files
+      .filter(isJsonManifest)
+      .filter((file) => !packFiles.has(file));
+    const modHashes: Array<PackHashItem & { modpackFile: string }> =
+      await this.processCurseforgePacks(curseforgePacks);
 
     for (const modpackFile of modpackFiles) {
       try {
@@ -1045,11 +1123,23 @@ export class ModPanelComponent implements OnInit, OnDestroy {
 
     // Filter out processed modpack files
     this.toProcess = [
-      ...new Set(this.files.filter((file) => !isJsonManifest(file)))
+      ...new Set(
+        this.files.filter(
+          (file) => !isJsonManifest(file) && !packFiles.has(file)
+        )
+      )
     ];
 
     const anyToProcess = this.toProcess.length > 0 || modHashes.length > 0;
     if (!anyToProcess) {
+      if (curseforgePacks.length > 0) {
+        // Keep mode already put its results in the lists: drop the pack files
+        this.filesService.setFiles(
+          this.files.filter(
+            (file) => this.processedFilesNames.indexOf(file.name) === -1
+          )
+        );
+      }
       return [anyToProcess, of(true), of(1)];
     }
 
@@ -1094,7 +1184,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
             this.processFile(
               new File([], `[${item.modpackFile}] ${item.name}`),
               mcVersion,
-              item.hash
+              item.hash,
+              item.cfFile
             )
           ).pipe(
             catchError(() => of(false)),
@@ -1149,6 +1240,99 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     );
 
     return [anyToProcess, finalResult$, percent$];
+  }
+
+  /**
+   * Finds the dropped files that are CurseForge packs, by their manifest
+   * content (a bare manifest.json or a zip with manifest.json at its root).
+   * @private
+   */
+  private async findCurseforgePacks(): Promise<
+    { file: File; manifest: CurseforgeManifest }[]
+  > {
+    const packs: { file: File; manifest: CurseforgeManifest }[] = [];
+    const candidates = this.files.filter(
+      (file) => isJsonManifest(file) || file.name.endsWith('.zip')
+    );
+    for (const file of candidates) {
+      const buffer = await this.readFileAsArrayBuffer(file).catch(() => null);
+      if (!buffer) continue;
+      const manifest = await readCurseforgeManifest(
+        buffer,
+        isJsonManifest(file)
+      );
+      if (manifest) packs.push({ file, manifest });
+    }
+    return packs;
+  }
+
+  /**
+   * Resolves CurseForge packs for the selected pack mode. Keep mode fills the
+   * result lists directly; update mode returns hashes for the normal updater.
+   * @private
+   */
+  private async processCurseforgePacks(
+    packs: { file: File; manifest: CurseforgeManifest }[]
+  ): Promise<(PackHashItem & { modpackFile: string })[]> {
+    const hashes: (PackHashItem & { modpackFile: string })[] = [];
+    for (const { file, manifest } of packs) {
+      try {
+        const outcome = await this.curseforgePacks.processPack(
+          manifest,
+          this.packMode
+        );
+        outcome.kept.forEach((kept) => this.addKeptPackMod(kept));
+        outcome.manual.forEach((m) => this.addManualDownload(m));
+        outcome.failures.forEach((failure) =>
+          this.unresolvedMods.push({
+            file: new File([], `[${manifest.name}] file ${failure.fileID}`),
+            slug: undefined,
+            annotation: failure.error
+          })
+        );
+        hashes.push(
+          ...outcome.hashes.map((h) => ({ ...h, modpackFile: manifest.name }))
+        );
+        this.processedFilesNames.push(file.name);
+      } catch (error) {
+        console.error(`Error processing CurseForge pack ${file.name}:`, error);
+        this.unresolvedMods.push({
+          file,
+          slug: undefined,
+          annotation: {
+            error: { status: 0, message: 'Error processing CurseForge pack' }
+          }
+        });
+      }
+    }
+    return hashes;
+  }
+
+  /** Adds a pack file with its exact pack version to the results. */
+  private addKeptPackMod(kept: KeptPackMod) {
+    if (this.availableMods.some((mod) => mod.project.id === kept.project.id)) {
+      return;
+    }
+    const version: ExtendedVersion = {
+      ...kept.version,
+      versionStatus: VersionStatus.Unspecified,
+      selected: true
+    };
+    this.availableMods.push({
+      versions: [version],
+      project: kept.project,
+      isDependency: false,
+      environment: kept.environment
+    });
+  }
+
+  /** Lists a pack file that has to be downloaded by hand. */
+  private addManualDownload(manual: ManualPackFile) {
+    this.manualDownloads.push({
+      file: new File([], manual.fileName),
+      project_url: manual.project.project_url,
+      project: manual.project
+    });
   }
 
   /**
@@ -1362,7 +1546,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         this.availableMods.push({
           versions: annotatedVersions,
           project: projectData,
-          isDependency: true
+          isDependency: true,
+          environment: classifyEnvironment({
+            projectType: projectData.project_type,
+            modrinthServerSide: projectData.server_side
+          })
         });
       } else if (versionsData?.length === 0) {
         this.unavailableMods.push({
@@ -1391,6 +1579,23 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       )
       .flat();
     this.downloadMultiple(files);
+  }
+
+  /**
+   * Downloads all (non-dependency) results of one section
+   * @param key The section: environment group or other project types
+   */
+  downloadGroup(key: ResultGroup) {
+    const mods = groupByResultGroup(
+      this.availableMods.filter((mod) => !mod.isDependency)
+    )[key];
+    const files = mods
+      .map((mod) => {
+        const version = mod.versions.find((v) => v.selected) ?? mod.versions[0];
+        return version?.files.find((f) => f.primary) ?? version?.files[0];
+      })
+      .filter((file): file is NonNullable<typeof file> => !!file);
+    this.downloadMultiple(files, `${key}.zip`);
   }
 
   /**
@@ -1431,7 +1636,10 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * Downloads multiple files from a remote url
    * If there are more than 3 files, it will create a zip file with all the mods
    */
-  async downloadMultiple(files: { filename: string; url: string }[]) {
+  async downloadMultiple(
+    files: { filename: string; url: string }[],
+    zipName: string = 'mods.zip'
+  ) {
     if (files.length <= 3) {
       for (let file of files) window.open(file.url);
     } else {
@@ -1450,7 +1658,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
           let total = files.length;
 
           let promises = files.map((file) =>
-            fetch(file.url, { redirect: 'follow' })
+            fetch(toProxiedUrl(file.url), { redirect: 'follow' })
               .then(async (r) => {
                 if (!r.ok) {
                   throw new Error();
@@ -1497,7 +1705,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
           Swal.showLoading();
 
           const zipBlob = await zip.generateAsync({ type: 'blob' });
-          saveAs(zipBlob, 'mods.zip');
+          saveAs(zipBlob, zipName);
           Swal.close();
 
           if (failedFiles.length > 0) {

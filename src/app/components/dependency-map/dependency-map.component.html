@@ -1,0 +1,261 @@
+<div class="mt-6 w-full px-10">
+  <button
+    type="button"
+    class="flex items-center space-x-2 rounded-md bg-white px-4 py-2 text-gray-700 ring-1 ring-inset ring-gray-300 hover:ring-gray-400 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-500 dark:hover:ring-slate-200"
+    (click)="open = !open"
+    [attr.aria-expanded]="open"
+  >
+    <span>{{ open ? "▾" : "▸" }}</span>
+    <span class="font-bold">Dependency map</span>
+  </button>
+
+  @if (open) {
+    <div class="mt-3 space-y-3 dark:text-slate-100">
+      <div class="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          class="rounded-md bg-indigo-600 px-4 py-2 text-white hover:bg-indigo-500 disabled:opacity-50"
+          [disabled]="loading"
+          (click)="build()"
+        >
+          {{ graph ? "Rebuild map" : "Build map" }}
+        </button>
+        <span class="text-sm text-gray-500 dark:text-slate-400">
+          Uses the mods you loaded, as they are (not the updated versions).
+        </span>
+        @if (loading) {
+          <span class="text-sm">Looking up dependencies...</span>
+        }
+        @if (error) {
+          <span class="text-sm text-red-600 dark:text-red-400">{{
+            error
+          }}</span>
+        }
+      </div>
+      @for (note of notes; track note) {
+        <p class="text-sm text-amber-700 dark:text-amber-400">{{ note }}</p>
+      }
+
+      @if (graph && summary) {
+        <div class="flex flex-wrap items-center gap-2" data-testid="flags">
+          <span class="text-sm" data-testid="roots">
+            {{ summary.roots }} mods you chose
+          </span>
+          <button
+            type="button"
+            data-testid="flag-leftovers"
+            class="rounded-full px-3 py-1 text-sm ring-1 ring-inset ring-gray-300 dark:ring-slate-500"
+            [class.bg-indigo-100]="view === 'leftovers'"
+            [class.dark:bg-indigo-900]="view === 'leftovers'"
+            (click)="setView('leftovers')"
+          >
+            Leftovers {{ summary.leftovers }}
+          </button>
+          <button
+            type="button"
+            data-testid="flag-missing"
+            class="rounded-full px-3 py-1 text-sm text-red-700 ring-1 ring-inset ring-red-300 dark:text-red-300 dark:ring-red-700"
+            [class.bg-red-100]="view === 'missing'"
+            [class.dark:bg-red-900]="view === 'missing'"
+            (click)="setView('missing')"
+          >
+            Missing {{ summary.missing }}
+          </button>
+          <button
+            type="button"
+            data-testid="flag-shared"
+            class="rounded-full px-3 py-1 text-sm ring-1 ring-inset ring-gray-300 dark:ring-slate-500"
+            [class.bg-indigo-100]="view === 'shared'"
+            [class.dark:bg-indigo-900]="view === 'shared'"
+            (click)="setView('shared')"
+          >
+            Shared {{ summary.shared }}
+          </button>
+          <button
+            type="button"
+            data-testid="flag-incompatible"
+            class="rounded-full px-3 py-1 text-sm text-red-700 ring-1 ring-inset ring-red-300 dark:text-red-300 dark:ring-red-700"
+            [class.bg-red-100]="view === 'incompatible'"
+            [class.dark:bg-red-900]="view === 'incompatible'"
+            (click)="setView('incompatible')"
+          >
+            Incompatible {{ summary.incompatible }}
+          </button>
+          <input
+            type="text"
+            placeholder="Filter by name..."
+            class="h-9 w-48 rounded-md px-3 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:outline-none dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-500"
+            [(ngModel)]="search"
+            (ngModelChange)="refresh()"
+            aria-label="Filter dependency map"
+          />
+          @if (view === "tree") {
+            <button
+              type="button"
+              class="text-sm underline"
+              (click)="collapseAll()"
+            >
+              Collapse all
+            </button>
+          }
+        </div>
+
+        @if (removed.size > 0) {
+          <div
+            class="rounded-md bg-amber-50 p-3 text-sm dark:bg-amber-950"
+            data-testid="removal-preview"
+          >
+            <p class="font-bold">
+              Removing {{ removed.size }} mod(s) would leave
+              {{ removalLeftovers.length }} leftover(s):
+            </p>
+            <p>
+              {{ removalNames || "nothing" }}
+            </p>
+          </div>
+        }
+
+        @switch (view) {
+          @case ("tree") {
+            <ul class="text-sm" data-testid="tree">
+              @for (row of rows; track row.key) {
+                <li
+                  class="flex items-center gap-2 rounded px-1 py-0.5"
+                  [style.padding-left.rem]="row.depth * 1.5"
+                  [class.bg-indigo-100]="pulls.has(row.nodeId)"
+                  [class.dark:bg-indigo-900]="pulls.has(row.nodeId)"
+                  [class.bg-amber-100]="needs.has(row.nodeId)"
+                  [class.dark:bg-amber-900]="needs.has(row.nodeId)"
+                  [class.ring-2]="selectedId === row.nodeId"
+                >
+                  @if (row.edge === "root") {
+                    <input
+                      type="checkbox"
+                      [checked]="removed.has(row.nodeId)"
+                      (change)="toggleRemoved(row.nodeId)"
+                      [attr.aria-label]="'Remove ' + node(row.nodeId).name"
+                      title="Preview removing this mod"
+                    />
+                  }
+                  <button
+                    type="button"
+                    class="w-4 text-left"
+                    [disabled]="!row.expandable"
+                    (click)="toggleRow(row)"
+                    [attr.aria-label]="row.expanded ? 'Collapse' : 'Expand'"
+                  >
+                    {{ row.expandable ? (row.expanded ? "▾" : "▸") : "" }}
+                  </button>
+                  <button
+                    type="button"
+                    class="text-left"
+                    [class.line-through]="removed.has(row.nodeId)"
+                    [class.italic]="row.edge === 'optional'"
+                    [class.text-gray-500]="row.edge === 'optional'"
+                    [class.dark:text-slate-400]="row.edge === 'optional'"
+                    [class.text-red-600]="
+                      row.edge === 'incompatible' || !node(row.nodeId).inSet
+                    "
+                    [class.dark:text-red-400]="
+                      row.edge === 'incompatible' || !node(row.nodeId).inSet
+                    "
+                    [class.border-b]="row.edge === 'optional'"
+                    [class.border-dashed]="row.edge === 'optional'"
+                    (click)="select(row.nodeId)"
+                  >
+                    {{ node(row.nodeId).name }}
+                  </button>
+                  @if (node(row.nodeId).url) {
+                    <a
+                      [href]="node(row.nodeId).url"
+                      target="_blank"
+                      rel="noopener"
+                      class="text-xs underline"
+                      >page</a
+                    >
+                  }
+                  @if (row.edge === "optional") {
+                    <span class="text-xs text-gray-500">optional</span>
+                  }
+                  @if (row.edge === "incompatible") {
+                    <span class="text-xs font-bold text-red-600"
+                      >incompatible</span
+                    >
+                  }
+                  @if (!node(row.nodeId).inSet) {
+                    <span class="text-xs font-bold text-red-600">missing</span>
+                  }
+                  @if (row.cycle) {
+                    <span class="text-xs text-gray-500">(cycle)</span>
+                  }
+                  @if (row.usedBy > 1) {
+                    <span
+                      class="rounded-full bg-slate-200 px-2 text-xs dark:bg-slate-700"
+                      >used by {{ row.usedBy }}</span
+                    >
+                  }
+                  @if (isLeftover(row.nodeId)) {
+                    <span class="text-xs font-bold text-amber-700"
+                      >leftover</span
+                    >
+                  }
+                </li>
+              }
+              @if (rows.length === 0) {
+                <li class="text-gray-500">Nothing matches.</li>
+              }
+            </ul>
+          }
+          @case ("incompatible") {
+            <ul class="text-sm" data-testid="flat-list">
+              @for (pair of pairs; track pair[0].id + pair[1].id) {
+                <li class="text-red-600 dark:text-red-400">
+                  {{ pair[0].name }} is incompatible with {{ pair[1].name }}
+                </li>
+              }
+              @if (pairs.length === 0) {
+                <li class="text-gray-500">No incompatible pairs.</li>
+              }
+            </ul>
+          }
+          @default {
+            <ul class="text-sm" data-testid="flat-list">
+              @for (item of list; track item.id) {
+                <li
+                  class="flex items-center gap-2"
+                  [class.text-red-600]="!item.inSet"
+                >
+                  <button
+                    type="button"
+                    class="text-left"
+                    (click)="select(item.id)"
+                  >
+                    {{ item.name }}
+                  </button>
+                  @if (item.url) {
+                    <a
+                      [href]="item.url"
+                      target="_blank"
+                      rel="noopener"
+                      class="text-xs underline"
+                      >page</a
+                    >
+                  }
+                  @if (item.requiredBy.length) {
+                    <span class="text-xs text-gray-500">
+                      needed by {{ item.requiredBy.length }}:
+                      {{ names(item.requiredBy) }}
+                    </span>
+                  }
+                </li>
+              }
+              @if (list.length === 0) {
+                <li class="text-gray-500">Nothing here.</li>
+              }
+            </ul>
+          }
+        }
+      }
+    </div>
+  }
+</div>
