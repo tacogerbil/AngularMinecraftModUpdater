@@ -10,6 +10,10 @@
       [versions]="mod.versions"
       [project]="mod.project"
       [view]="view"
+      [site]="mod.site"
+      [otherSite]="mod.alternative?.site"
+      [siteBadge]="mod.siteBadge"
+      (siteSwitch)="switchSite(mod)"
     />
   }
 </div>

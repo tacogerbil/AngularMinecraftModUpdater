@@ -13,6 +13,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { of } from 'rxjs';
+import { swapSite } from '../../libraries/site-compare/site-compare';
 
 describe('ModPanelComponent', () => {
   let component: ModPanelComponent;
@@ -329,6 +330,11 @@ describe('ModPanelComponent', () => {
           } as any
         ])
       );
+      // The CurseForge comparison runs after a Modrinth hit: keep it offline
+      spyOn(
+        TestBed.inject(CurseforgeService),
+        'getFileFromBuffer'
+      ).and.returnValue(of({ error: { message: 'Not found', status: 404 } }));
 
       component.startUpdateMods().then(() => {
         expect(component.loadingPercent).toBeGreaterThanOrEqual(0);
@@ -397,6 +403,141 @@ describe('ModPanelComponent', () => {
       expect(spy).toHaveBeenCalledWith(
         [jasmine.objectContaining({ filename: 'a.jar' })],
         'client-side.zip'
+      );
+    });
+  });
+  describe('Modrinth vs CurseForge comparison', () => {
+    const MC = { version: '1.21.1', selected: true, type: 'release' };
+    const DAY = 86_400_000;
+    const at = (days: number) => new Date(Date.UTC(2026, 0, 1) + days * DAY);
+    const mrVersion = (days: number) =>
+      ({
+        id: 'mr1',
+        project_id: 'p1',
+        version_number: '1.0',
+        game_versions: ['1.21.1'],
+        loaders: ['fabric'],
+        date_published: at(days).toISOString(),
+        files: [{ url: 'https://cdn.modrinth.com/a.jar', primary: true }],
+        dependencies: []
+      }) as any;
+    const cfFile = (id: number, days: number) =>
+      ({
+        id,
+        modId: 7,
+        fileName: `cf-${id}.jar`,
+        displayName: `cf-${id}`,
+        fileDate: at(days).toISOString(),
+        downloadUrl: `https://edge.forgecdn.net/files/${id}/cf.jar`,
+        downloadCount: 1,
+        releaseType: 1,
+        fileLength: 1,
+        fileFingerprint: 1,
+        gameVersions: ['1.21.1', 'Fabric'],
+        hashes: []
+      }) as any;
+
+    function stub(modrinthDays: number, cfFiles: any[], cfMissing = false) {
+      component.mcVersions = [MC] as any;
+      component.curseforgeSupport = true;
+      const mr = TestBed.inject(ModrinthService);
+      const cf = TestBed.inject(CurseforgeService);
+      spyOn(mr, 'getVersionFromHash').and.returnValue(
+        of(mrVersion(modrinthDays))
+      );
+      spyOn(mr, 'getProject').and.returnValue(
+        of({
+          id: 'p1',
+          slug: 's',
+          title: 'T',
+          project_type: 'mod',
+          loaders: ['fabric'],
+          server_side: 'required'
+        } as any)
+      );
+      spyOn(mr, 'getVersionsFromId').and.returnValue(
+        of([mrVersion(modrinthDays)])
+      );
+      spyOn(cf, 'getFileFromBuffer').and.returnValue(
+        of(cfMissing ? { error: { message: 'none', status: 404 } } : cfFiles[0])
+      );
+      spyOn(cf, 'getMod').and.returnValue(
+        of({
+          id: 7,
+          latestFilesIndexes: cfFiles.map((f) => ({
+            fileId: f.id,
+            gameVersion: '1.21.1',
+            modLoader: 4,
+            filename: f.fileName,
+            releaseType: 1,
+            gameVersionTypeId: 1
+          })),
+          links: {},
+          screenshots: [],
+          categories: [],
+          authors: [],
+          logo: { url: '' }
+        } as any)
+      );
+      spyOn(cf, 'getFileFromIndex').and.callFake((id: number) =>
+        of(cfFiles.find((f) => f.id === id))
+      );
+      spyOn(cf, 'getModFileChangelog').and.returnValue(
+        of('cf changelog' as any)
+      );
+    }
+
+    it('defaults to CurseForge when its file is newer and keeps the environment', async () => {
+      stub(0, [cfFile(1, 90)]);
+      await component.processFile(new File(['x'], 'a.jar'), MC as any);
+      const mod = component.availableMods[0];
+      expect(mod.site).toBe('curseforge');
+      expect(mod.alternative!.site).toBe('modrinth');
+      expect(mod.siteBadge).toBe('Newer on CurseForge (+3 months)');
+      expect(mod.versions[0].id).toBe('1');
+      expect(mod.environment).toBe('client-server');
+    });
+
+    it('keeps Modrinth on a tie and shows no badge', async () => {
+      stub(0, [cfFile(1, 0.5)]);
+      await component.processFile(new File(['x'], 'a.jar'), MC as any);
+      const mod = component.availableMods[0];
+      expect(mod.site).toBe('modrinth');
+      expect(mod.siteBadge).toBeNull();
+      expect(mod.alternative!.site).toBe('curseforge');
+    });
+
+    it('keeps Modrinth when it is newer', async () => {
+      stub(30, [cfFile(1, 0)]);
+      await component.processFile(new File(['x'], 'a.jar'), MC as any);
+      const mod = component.availableMods[0];
+      expect(mod.site).toBe('modrinth');
+      expect(mod.siteBadge).toBe('Newer on Modrinth (+1 month)');
+    });
+
+    it('does nothing when the mod is only on Modrinth', async () => {
+      stub(0, [cfFile(1, 90)], true);
+      await component.processFile(new File(['x'], 'a.jar'), MC as any);
+      const mod = component.availableMods[0];
+      expect(mod.alternative).toBeUndefined();
+      expect(mod.versions[0].id).toBe('mr1');
+    });
+
+    it('does not compare when curseforgeSupport is off', async () => {
+      stub(0, [cfFile(1, 90)]);
+      component.curseforgeSupport = false;
+      await component.processFile(new File(['x'], 'a.jar'), MC as any);
+      expect(component.availableMods[0].alternative).toBeUndefined();
+    });
+
+    it('switching sites swaps the files used for download', async () => {
+      stub(0, [cfFile(1, 90)]);
+      await component.processFile(new File(['x'], 'a.jar'), MC as any);
+      const mod = component.availableMods[0];
+      Object.assign(mod, swapSite(mod));
+      expect(mod.site).toBe('modrinth');
+      expect(mod.versions[0].files[0].url).toBe(
+        'https://cdn.modrinth.com/a.jar'
       );
     });
   });

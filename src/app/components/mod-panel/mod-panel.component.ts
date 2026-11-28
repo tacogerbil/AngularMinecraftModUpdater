@@ -38,7 +38,21 @@ import { ModrinthService } from '../../services/modrinth.service';
 import { CurseforgeService } from '../../services/curseforge.service';
 import { GitHubService } from '../../services/github.service';
 import { InteroperabilityService } from '../../services/interoperability.service';
-import { CurseforgeFile } from '../../libraries/curseforge/types.curseforge';
+import {
+  CurseforgeFile,
+  CurseforgeMod
+} from '../../libraries/curseforge/types.curseforge';
+import {
+  filterIndexesByLoader,
+  filterIndexesByVersion
+} from '../../libraries/curseforge/cf-indexes';
+import {
+  compareSites,
+  describeComparison,
+  newestTimestamp,
+  Site,
+  swapSite
+} from '../../libraries/site-compare/site-compare';
 import { CurseforgeSupportService } from '../../services/curseforgeSupport.service';
 import { DependencyInputService } from '../../services/dependency-input.service';
 import { PackMode, PackModeService } from '../../services/packMode.service';
@@ -78,7 +92,19 @@ export interface Mod {
   isDependency: boolean;
   originalFile?: File;
   environment?: Environment;
+  /** Site the shown `versions` come from (set when both sites have a file). */
+  site?: Site;
+  /** The other site's files, for the card's switch button. */
+  alternative?: { site: Site; versions: ExtendedVersion[] };
+  /** "Newer on CurseForge (+3 months)"; null when the sites are level. */
+  siteBadge?: string | null;
 }
+
+type CurseforgeCandidate =
+  | { kind: 'ok'; mod: CurseforgeMod; targetFiles: CurseforgeFile[] }
+  | { kind: 'invalidLoader'; mod: CurseforgeMod }
+  | { kind: 'unavailable'; mod: CurseforgeMod }
+  | { kind: 'none' };
 /** True for dropped json files (modpack manifests). */
 const isJsonManifest = (file: File) =>
   file.type === 'application/json' || file.name.endsWith('.json');
@@ -374,6 +400,12 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       // Try Modrinth second
       const modrinthResult = await this.tryModrinth(fileHash, file, mcVersion);
       if (modrinthResult) {
+        await this.attachCurseforgeAlternative(
+          file,
+          mcVersion,
+          fileBuffer,
+          cfFile
+        );
         return true;
       }
 
@@ -505,29 +537,20 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     file: File,
     mcVersion: MinecraftVersion
   ): Promise<boolean> {
-    const mod = await firstValueFrom(
-      this.curseforge.getMod(curseforgeFile.modId)
+    const candidate = await this.resolveCurseforgeCandidate(
+      curseforgeFile,
+      mcVersion
     );
-    if (this.curseforge.isAnnotatedError(mod)) {
-      return false;
-    }
+    if (candidate.kind === 'none') return false;
+    const mod = candidate.mod;
 
-    // Check if the mod has files for the selected loader
-    const targetVersionsLoader = mod.latestFilesIndexes.filter((f) => {
-      const loader =
-        this.interoperability.convertCurseforgeLoaderToModrinthLoader(
-          f.modLoader
-        );
-      return loader !== null && this.getValidLoaders().includes(loader);
-    });
-    if (targetVersionsLoader.length == 0) {
+    if (candidate.kind === 'invalidLoader') {
       if (
         this.invalidLoaderMods.some((m) => m.file == file) ||
         this.unavailableMods.some((m) => m.file == file)
       ) {
         return false;
       }
-
       this.removePreviousErrors(file);
       const project =
         this.interoperability.convertCurseforgeToModrinthProject(mod);
@@ -539,15 +562,10 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       return false;
     }
 
-    // Check if the mod has files for the selected mc version
-    const targetVersionIndices = targetVersionsLoader.filter((f) =>
-      f.gameVersion.includes(mcVersion.version)
-    );
-    if (!targetVersionIndices || targetVersionIndices.length == 0) {
+    if (candidate.kind === 'unavailable') {
       if (this.unavailableMods.some((m) => m.file == file)) {
         return false;
       }
-
       this.removePreviousErrors(file);
       const project =
         this.interoperability.convertCurseforgeToModrinthProject(mod);
@@ -558,22 +576,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       });
       return false;
     }
-
-    // Get the files
-    let targetFilesRequests = [];
-    for (const version of targetVersionIndices) {
-      targetFilesRequests.push(
-        firstValueFrom(this.curseforge.getFileFromIndex(version.fileId))
-      );
-    }
-    // @ts-ignore
-    const targetFiles: CurseforgeFile[] = (
-      await Promise.all(targetFilesRequests)
-    ).filter((f) => f != null && !this.curseforge.isAnnotatedError(f));
-
-    if (targetFiles.length == 0) {
-      return false;
-    }
+    const targetFiles = candidate.targetFiles;
 
     // Get the changelog for the first file
     const changelog = await firstValueFrom(
@@ -606,6 +609,113 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       })
     );
     return true;
+  }
+
+  /**
+   * Looks up a CurseForge mod and its files for the selected loader and
+   * Minecraft version. No results are recorded; callers decide what to do.
+   * @param curseforgeFile A known file of the mod
+   * @param mcVersion The selected minecraft version
+   * @private
+   */
+  private async resolveCurseforgeCandidate(
+    curseforgeFile: CurseforgeFile,
+    mcVersion: MinecraftVersion
+  ): Promise<CurseforgeCandidate> {
+    const mod = await firstValueFrom(
+      this.curseforge.getMod(curseforgeFile.modId)
+    );
+    if (this.curseforge.isAnnotatedError(mod)) return { kind: 'none' };
+
+    const validLoaders = this.getValidLoaders();
+    const loaderIndexes = filterIndexesByLoader(
+      mod.latestFilesIndexes,
+      (modLoader) => {
+        const loader =
+          this.interoperability.convertCurseforgeLoaderToModrinthLoader(
+            modLoader
+          );
+        return loader !== null && validLoaders.includes(loader);
+      }
+    );
+    if (loaderIndexes.length == 0) return { kind: 'invalidLoader', mod };
+
+    const versionIndexes = filterIndexesByVersion(
+      loaderIndexes,
+      mcVersion.version
+    );
+    if (versionIndexes.length == 0) return { kind: 'unavailable', mod };
+
+    const files = await Promise.all(
+      versionIndexes.map((index) =>
+        firstValueFrom(this.curseforge.getFileFromIndex(index.fileId))
+      )
+    );
+    const targetFiles = files.filter(
+      (f): f is CurseforgeFile =>
+        f != null && !this.curseforge.isAnnotatedError(f)
+    );
+    if (targetFiles.length == 0) return { kind: 'none' };
+    return { kind: 'ok', mod, targetFiles };
+  }
+
+  /**
+   * For a mod that was just found on Modrinth: looks up the same mod on
+   * CurseForge (exact match: known CF file or fingerprint) and, if both sites
+   * have a file, stores the CurseForge files on the card and defaults to the
+   * newer site. Never throws; failures leave the Modrinth result untouched.
+   * @private
+   */
+  private async attachCurseforgeAlternative(
+    file: File,
+    mcVersion: MinecraftVersion,
+    fileBuffer: ArrayBuffer | null,
+    cfFile?: CurseforgeFile
+  ): Promise<void> {
+    if (!this.curseforgeSupport || (fileBuffer == null && cfFile == null)) {
+      return;
+    }
+    const mod = this.availableMods.find((m) => m.originalFile === file);
+    if (!mod) return;
+    try {
+      const installed =
+        cfFile ??
+        (await firstValueFrom(this.curseforge.getFileFromBuffer(fileBuffer!)));
+      if (this.curseforge.isAnnotatedError(installed)) return;
+      const candidate = await this.resolveCurseforgeCandidate(
+        installed,
+        mcVersion
+      );
+      if (candidate.kind !== 'ok') return;
+
+      const downloadable = candidate.targetFiles
+        .filter((f) => !!f.downloadUrl)
+        .sort((a, b) => +new Date(b.fileDate) - +new Date(a.fileDate));
+      const comparison = compareSites(
+        newestTimestamp(mod.versions.map((v) => v.date_published)),
+        newestTimestamp(downloadable.map((f) => f.fileDate))
+      );
+      if (!comparison) return;
+
+      const versions =
+        this.interoperability.convertCurseforgeToModrinthVersions(downloadable);
+      // Changelog is loaded by the card when opened (saves a CF call per mod)
+      mod.alternative = {
+        site: 'curseforge',
+        versions: this.annotateVersionStatus(
+          this.interoperability.convertCurseforgeToModrinthVersion(installed),
+          versions as ExtendedVersion[],
+          mcVersion.version
+        )
+      };
+      mod.site = 'modrinth';
+      mod.siteBadge = describeComparison(comparison);
+      if (comparison.defaultSite === 'curseforge') {
+        Object.assign(mod, swapSite(mod));
+      }
+    } catch (error) {
+      console.warn(`CurseForge comparison failed for ${file.name}`, error);
+    }
   }
 
   /**

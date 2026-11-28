@@ -4,7 +4,7 @@
   >
     <div class="flex gap-x-5 overflow-y-auto">
       <div
-        class="min-w-16 min-h-16 flex flex-col justify-center sm:order-first"
+        class="flex min-h-16 min-w-16 flex-col justify-center sm:order-first"
       >
         @if (view == View.List && project.icon_url) {
           <a
@@ -240,7 +240,7 @@
           }
         </div>
         <p
-          class="flex gap-x-1 text-sm text-gray-700 dark:text-slate-200 sm:w-48"
+          class="flex gap-x-1 text-sm text-gray-700 sm:w-48 dark:text-slate-200"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -265,6 +265,23 @@
           class="text-sm font-medium text-blue-500 hover:text-blue-700 hover:underline"
           >Download</a
         >
+        @if (otherSite) {
+          <div class="flex flex-col text-xs">
+            @if (siteBadge) {
+              <span class="font-medium text-amber-600 dark:text-amber-400">{{
+                siteBadge
+              }}</span>
+            }
+            <button
+              type="button"
+              (click)="siteSwitch.emit()"
+              class="text-left text-blue-500 hover:text-blue-700 hover:underline"
+            >
+              Using {{ siteLabel(site!) }} file - switch to
+              {{ siteLabel(otherSite!) }}
+            </button>
+          </div>
+        }
       </div>
     </div>
     @if (showChangelog) {
@@ -305,7 +322,7 @@
   <div
     class="flex h-full w-full items-center gap-x-5 overflow-y-auto rounded-lg bg-white p-4 shadow-md dark:bg-slate-800 dark:text-slate-200"
   >
-    <div class="min-w-16 min-h-16 flex flex-col justify-center">
+    <div class="flex min-h-16 min-w-16 flex-col justify-center">
       @if (project.icon_url) {
         <a
           href="https://modrinth.com/mod/{{ project.slug }}"
@@ -413,6 +430,24 @@
           [view]="view"
         />
       </div>
+
+      @if (otherSite) {
+        <div class="flex flex-col text-xs">
+          @if (siteBadge) {
+            <span class="font-medium text-amber-600 dark:text-amber-400">{{
+              siteBadge
+            }}</span>
+          }
+          <button
+            type="button"
+            (click)="siteSwitch.emit()"
+            class="text-left text-blue-500 hover:text-blue-700 hover:underline"
+          >
+            Using {{ siteLabel(site!) }} file - switch to
+            {{ siteLabel(otherSite!) }}
+          </button>
+        </div>
+      }
     </div>
   </div>
 }

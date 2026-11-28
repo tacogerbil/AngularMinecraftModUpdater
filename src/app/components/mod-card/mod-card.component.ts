@@ -1,9 +1,12 @@
-import { Component, Input } from '@angular/core';
+import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { CurseforgeService } from '../../services/curseforge.service';
 import { ModrinthProject } from '../../libraries/modrinth/types.modrinth';
 import {
   ExtendedVersion,
   VersionStatus
 } from '../mod-panel/mod-panel.component';
+import { Site, siteName } from '../../libraries/site-compare/site-compare';
 import { animate, style, transition, trigger } from '@angular/animations';
 
 @Component({
@@ -27,8 +30,15 @@ export class ModCardComponent {
   @Input() versions!: ExtendedVersion[];
   @Input() project!: ModrinthProject;
   @Input() view!: View;
+  /** Site of the shown files, the other site (if it has files) and the badge. */
+  @Input() site?: Site;
+  @Input() otherSite?: Site;
+  @Input() siteBadge?: string | null;
+  @Output() siteSwitch = new EventEmitter<void>();
+  readonly siteLabel = siteName;
 
   showChangelog = false;
+  private curseforge = inject(CurseforgeService);
 
   get selectedVersion(): ExtendedVersion {
     return this.versions.find((v) => v.selected)!;
@@ -64,6 +74,25 @@ export class ModCardComponent {
 
   toggleChangelog() {
     this.showChangelog = !this.showChangelog;
+    if (this.showChangelog) void this.loadCurseforgeChangelog();
+  }
+
+  /**
+   * CurseForge files picked by the site comparison come without a changelog;
+   * fetch it the first time it is opened.
+   */
+  private async loadCurseforgeChangelog() {
+    const version = this.selectedVersion;
+    if (this.site !== 'curseforge' || version.changelog) return;
+    const changelog = await firstValueFrom(
+      this.curseforge.getModFileChangelog(
+        Number(version.project_id),
+        Number(version.id)
+      )
+    );
+    version.changelog = this.curseforge.isAnnotatedError(changelog)
+      ? 'Changelog could not be loaded.'
+      : changelog;
   }
 
   protected readonly View = View;
