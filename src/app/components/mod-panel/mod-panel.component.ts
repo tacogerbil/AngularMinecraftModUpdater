@@ -1,3 +1,4 @@
+import { compatibleLoaders } from '../../libraries/loader-compat';
 import { Component, inject, OnDestroy, OnInit } from '@angular/core';
 import { FilesService } from '../../services/files.service';
 import {
@@ -1116,12 +1117,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * @private
    */
   private isLoaderCompatible(loaders: string[]): boolean {
-    return (
-      loaders.includes(this.loader.toLowerCase() as Loader) ||
-      (this.loader === Loader.quilt &&
-        loaders.includes(Loader.fabric.toLowerCase() as Loader)) ||
-      (this.loader === Loader.neoforge &&
-        loaders.includes(Loader.forge.toLowerCase() as Loader))
+    return this.getValidLoaders().some((l) =>
+      loaders.includes(l.toLowerCase())
     );
   }
 
@@ -1130,10 +1127,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * @private
    */
   private getValidLoaders(): Loader[] {
-    const validLoaders = [this.loader];
-    if (this.loader === Loader.quilt) validLoaders.push(Loader.fabric);
-    else if (this.loader === Loader.neoforge) validLoaders.push(Loader.forge);
-    return validLoaders;
+    return compatibleLoaders(this.loader, this.selectedMcVersion);
   }
 
   /**
