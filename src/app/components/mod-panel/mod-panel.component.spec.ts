@@ -541,4 +541,236 @@ describe('ModPanelComponent', () => {
       );
     });
   });
+
+  describe('other loader fallback', () => {
+    const MC = { version: '1.21.1', selected: true, type: 'release' };
+    const mkVersion = (id: string, loaders: string[], mc = ['1.21.1']) =>
+      ({
+        id,
+        project_id: 'p1',
+        version_number: id,
+        game_versions: mc,
+        loaders,
+        date_published: '2026-01-01T00:00:00Z',
+        files: [
+          { primary: true, filename: id + '.jar', url: 'https://x/' + id }
+        ],
+        dependencies: [{ project_id: 'dep', dependency_type: 'required' }]
+      }) as any;
+
+    function setup(versions: any[]) {
+      component.mcVersions = [MC] as any;
+      component.loader = 'NeoForge' as any;
+      const mr = TestBed.inject(ModrinthService);
+      spyOn(mr, 'getVersionFromHash').and.returnValue(
+        of(mkVersion('installed', ['fabric']))
+      );
+      spyOn(mr, 'getProject').and.returnValue(
+        of({
+          id: 'p1',
+          slug: 's',
+          title: 'T',
+          project_type: 'mod',
+          loaders: ['fabric'],
+          server_side: 'required'
+        } as any)
+      );
+      return spyOn(mr, 'getVersionsFromId').and.returnValue(of(versions));
+    }
+
+    it('turns a Fabric-only mod into a labelled card on NeoForge', async () => {
+      const spy = setup([
+        mkVersion('q', ['quilt']),
+        mkVersion('f', ['fabric', 'quilt'])
+      ]);
+      const file = new File(['x'], 'a.jar');
+      const ok = await (component as any).processFile(file, MC, 'hash');
+      expect(ok).toBeTrue();
+      expect(spy).toHaveBeenCalledWith('p1', '1.21.1', ['fabric', 'quilt']);
+      expect(component.availableMods.length).toBe(1);
+      const mod = component.availableMods[0];
+      expect(mod.loaderNote).toBe(
+        'Fabric build for 1.21.1 — you selected NeoForge'
+      );
+      expect(mod.versions.map((v) => v.id)).toEqual(['f']);
+      expect(component.invalidLoaderMods.length).toBe(0);
+      expect(component.unresolvedMods.length).toBe(0);
+    });
+
+    it('keeps such cards out of the normal sections and dependencies', async () => {
+      setup([mkVersion('f', ['fabric'])]);
+      await (component as any).processFile(new File(['x'], 'a.jar'), MC, 'h');
+      expect(component.modSections.length).toBe(0);
+      expect(component.primaryMods.length).toBe(0);
+      expect(component.otherLoaderMods.length).toBe(1);
+      const spy = spyOn(component, 'downloadMultiple');
+      component.downloadGroup('client-server');
+      expect(spy).toHaveBeenCalledWith([], 'client-server.zip');
+      component.downloadOtherLoader();
+      expect(spy).toHaveBeenCalledWith(
+        [jasmine.objectContaining({ filename: 'f.jar' })],
+        'other-loader.zip'
+      );
+    });
+
+    it('does not add dependencies of other-loader cards', () => {
+      setup([]);
+      component.availableMods = [
+        {
+          project: { id: 'p1' },
+          versions: [mkVersion('f', ['fabric'])],
+          isDependency: false,
+          loaderNote: 'x',
+          otherLoader: 'fabric'
+        } as any
+      ];
+      component.availableMods[0].versions[0].selected = true;
+      const getProjects = spyOn(TestBed.inject(ModrinthService), 'getProjects');
+      (component as any).processDependencies(MC);
+      expect(getProjects).not.toHaveBeenCalled();
+    });
+
+    it('resolves their dependencies on the same loader in a separate list', async () => {
+      const mr = TestBed.inject(ModrinthService);
+      component.mcVersions = [MC] as any;
+      component.loader = 'NeoForge' as any;
+      const card: any = {
+        project: { id: 'p1', title: 'P' },
+        versions: [
+          {
+            ...mkVersion('f', ['fabric']),
+            selected: true,
+            dependencies: [
+              { project_id: 'P7dR8mSH', dependency_type: 'required' },
+              { project_id: 'main', dependency_type: 'required' }
+            ]
+          }
+        ],
+        isDependency: false,
+        otherLoader: 'fabric',
+        loaderNote: 'x'
+      };
+      component.availableMods = [
+        card,
+        { project: { id: 'main' }, versions: [], isDependency: true } as any
+      ];
+      spyOn(mr, 'getProjects').and.returnValue(
+        of({
+          P7dR8mSH: { id: 'P7dR8mSH', title: 'Fabric API', project_type: 'mod' }
+        } as any)
+      );
+      const versionsSpy = spyOn(mr, 'getVersionsFromId').and.returnValue(
+        of([
+          mkVersion('api', ['fabric']),
+          mkVersion('old', ['fabric'], ['1.20'])
+        ])
+      );
+      spyOn(mr, 'getProject').and.returnValue(
+        of({ error: { status: 404, message: 'none' } } as any)
+      );
+      await (component as any).processOtherLoaderDependencies(MC);
+      expect(versionsSpy).toHaveBeenCalledOnceWith('P7dR8mSH', '1.21.1', [
+        'fabric'
+      ]);
+      expect(component.otherLoaderDependencies.length).toBe(1);
+      const dep = component.otherLoaderDependencies[0];
+      expect(dep.versions.map((v) => v.id)).toEqual(['api']);
+      expect(dep.note).toContain('Forgified Fabric API');
+      expect(component.dependencyMods.map((m) => m.project.id)).toEqual([
+        'main'
+      ]);
+    });
+
+    describe('Forgified Fabric API stand-in', () => {
+      const FFAPI = 'Aqlf1Shp';
+      const cardNeedingFabricApi = () => {
+        const card: any = {
+          project: { id: 'p1', title: 'P' },
+          versions: [
+            {
+              ...mkVersion('f', ['fabric']),
+              selected: true,
+              dependencies: [
+                { project_id: 'P7dR8mSH', dependency_type: 'required' }
+              ]
+            }
+          ],
+          isDependency: false,
+          otherLoader: 'fabric',
+          loaderNote: 'x'
+        };
+        return card;
+      };
+      const stubApi = (neoVersions: any[]) => {
+        const mr = TestBed.inject(ModrinthService);
+        component.mcVersions = [MC] as any;
+        component.loader = 'NeoForge' as any;
+        spyOn(mr, 'getProjects').and.returnValue(
+          of({
+            P7dR8mSH: {
+              id: 'P7dR8mSH',
+              title: 'Fabric API',
+              project_type: 'mod'
+            }
+          } as any)
+        );
+        spyOn(mr, 'getProject').and.returnValue(
+          of({
+            id: FFAPI,
+            title: 'Forgified Fabric API',
+            project_type: 'mod'
+          } as any)
+        );
+        return spyOn(mr, 'getVersionsFromId').and.callFake(
+          (id: string) =>
+            of(
+              id === FFAPI ? neoVersions : [mkVersion('api', ['fabric'])]
+            ) as any
+        );
+      };
+
+      it('uses the newest selected-loader build instead of Fabric API', async () => {
+        const spy = stubApi([mkVersion('ff', ['neoforge', 'forge'])]);
+        component.availableMods = [cardNeedingFabricApi()];
+        await (component as any).processOtherLoaderDependencies(MC);
+        expect(spy).toHaveBeenCalledOnceWith(FFAPI, '1.21.1', ['neoforge']);
+        const deps = component.otherLoaderDependencies;
+        expect(deps.map((d) => d.project.id)).toEqual([FFAPI]);
+        expect(deps[0].loaderNote).toBe(
+          'Replaces Fabric API (for Sinytra Connector)'
+        );
+        expect(deps[0].versions.map((v) => v.id)).toEqual(['ff']);
+      });
+
+      it('keeps Fabric API with a note when no Forgified build exists', async () => {
+        stubApi([mkVersion('ff', ['neoforge'], ['1.20.1'])]);
+        component.availableMods = [cardNeedingFabricApi()];
+        await (component as any).processOtherLoaderDependencies(MC);
+        const deps = component.otherLoaderDependencies;
+        expect(deps.map((d) => d.project.id)).toEqual(['P7dR8mSH']);
+        expect(deps[0].note).toContain('Forgified Fabric API');
+      });
+
+      it('does not add it twice when it is already in the results', async () => {
+        const spy = stubApi([mkVersion('ff', ['neoforge'])]);
+        component.availableMods = [
+          cardNeedingFabricApi(),
+          { project: { id: FFAPI }, versions: [], isDependency: false } as any
+        ];
+        await (component as any).processOtherLoaderDependencies(MC);
+        expect(component.otherLoaderDependencies.length).toBe(0);
+        expect(spy).not.toHaveBeenCalled();
+      });
+    });
+
+    it('stays in the old list when no loader has the exact MC version', async () => {
+      setup([mkVersion('f', ['fabric'], ['1.21.10'])]);
+      const file = new File(['x'], 'a.jar');
+      const ok = await (component as any).processFile(file, MC, 'hash');
+      expect(ok).toBeFalse();
+      expect(component.availableMods.length).toBe(0);
+      expect(component.invalidLoaderMods.length).toBe(1);
+      expect(component.unresolvedMods.length).toBe(0);
+    });
+  });
 });

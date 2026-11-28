@@ -26,6 +26,17 @@
         }
       </div>
       <div class="order-last flex flex-grow flex-col sm:order-first">
+        @if (loaderNote) {
+          <span
+            class="mb-1 w-fit rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+            >{{ loaderNote }}</span
+          >
+        }
+        @if (note) {
+          <span class="mb-1 text-xs text-amber-700 dark:text-amber-300">{{
+            note
+          }}</span>
+        }
         <div class="flex flex-row items-baseline gap-x-1">
           <h2 class="text-lg font-bold dark:text-slate-100">
             <a
@@ -342,6 +353,17 @@
       }
     </div>
     <div class="flex flex-grow flex-col">
+      @if (loaderNote) {
+        <span
+          class="mb-1 w-fit rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+          >{{ loaderNote }}</span
+        >
+      }
+      @if (note) {
+        <span class="mb-1 text-xs text-amber-700 dark:text-amber-300">{{
+          note
+        }}</span>
+      }
       <div class="flex flex-row items-baseline gap-x-1">
         <h2 class="text-lg font-bold">
           <a

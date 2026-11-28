@@ -34,6 +34,10 @@ export class ModCardComponent {
   @Input() site?: Site;
   @Input() otherSite?: Site;
   @Input() siteBadge?: string | null;
+  /** Set when the files are for a loader other than the selected one. */
+  @Input() loaderNote?: string;
+  /** Extra hint line (for example for Fabric API). */
+  @Input() note?: string;
   @Output() siteSwitch = new EventEmitter<void>();
   readonly siteLabel = siteName;
 

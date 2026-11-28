@@ -40,7 +40,8 @@ import { GitHubService } from '../../services/github.service';
 import { InteroperabilityService } from '../../services/interoperability.service';
 import {
   CurseforgeFile,
-  CurseforgeMod
+  CurseforgeMod,
+  ModFileIndex
 } from '../../libraries/curseforge/types.curseforge';
 import {
   filterIndexesByLoader,
@@ -76,6 +77,17 @@ import {
   ResultGroup
 } from '../../libraries/environment/environment';
 import { toProxiedUrl } from '../../libraries/cdn-proxy';
+import {
+  collectDependencyIds,
+  connectorReplacement,
+  FORGIFIED_FABRIC_API_ID,
+  FORGIFIED_LABEL,
+  dependencyNote,
+  describeOtherLoader,
+  fallbackLoaders,
+  filterBuilds,
+  pickFallbackBuilds
+} from '../../libraries/loader-fallback/loader-fallback';
 
 export enum SortOption {
   Default = 'Default Order',
@@ -98,6 +110,27 @@ export interface Mod {
   alternative?: { site: Site; versions: ExtendedVersion[] };
   /** "Newer on CurseForge (+3 months)"; null when the sites are level. */
   siteBadge?: string | null;
+  /** Set when the files are for another loader: "Fabric build for 1.21.1 - you selected NeoForge". */
+  loaderNote?: string;
+  /** Loader id of the files when it is not the selected loader (cards and their dependencies). */
+  otherLoader?: string;
+  /** Extra hint, for example for Fabric API on Connector setups. */
+  note?: string;
+}
+
+/** A mod without a build for the selected loader, kept to look for other loaders later. */
+type FallbackCandidate =
+  | { source: 'modrinth'; project: ModrinthProject; installed: ModrinthVersion }
+  | { source: 'curseforge'; mod: CurseforgeMod; installed: CurseforgeFile };
+
+/** Builds of a mod for the selected MC version on another loader. */
+interface OtherLoaderBuild {
+  project: ModrinthProject;
+  versions: ModrinthVersion[];
+  installed: ModrinthVersion;
+  loader: string;
+  environment: Environment;
+  site?: Site;
 }
 
 type CurseforgeCandidate =
@@ -146,6 +179,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   invalidLoaderMods: UnavailableMod[] = []; // Stores all mods that are not available for the selected loader
   unresolvedMods: UnresolvedMod[] = []; // Stores all mods that could not be resolved (network error, etc.)
   manualDownloads: UnavailableMod[] = []; // CurseForge pack files with no direct download link
+  private fallbackCandidates = new Map<File, FallbackCandidate[]>();
 
   loading = false; // Whether the site is currently processing mods
   loadingPercent: number = 1; //
@@ -199,11 +233,33 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   }
 
   get primaryMods() {
-    return this.filteredAvailableMods.filter((mod) => !mod.isDependency);
+    return this.filteredAvailableMods.filter(
+      (mod) => !mod.isDependency && !mod.otherLoader
+    );
+  }
+
+  get selectedMcVersion(): string {
+    return this.mcVersions.find((v) => v.selected)?.version ?? '';
+  }
+
+  /** Mods found only on another loader for the selected MC version. */
+  get otherLoaderMods() {
+    return this.filteredAvailableMods.filter(
+      (mod) => !mod.isDependency && !!mod.otherLoader
+    );
+  }
+
+  /** Dependencies of the other-loader mods (own list, not the main dependencies). */
+  get otherLoaderDependencies() {
+    return this.filteredAvailableMods.filter(
+      (mod) => mod.isDependency && !!mod.otherLoader
+    );
   }
 
   get dependencyMods() {
-    return this.filteredAvailableMods.filter((mod) => mod.isDependency);
+    return this.filteredAvailableMods.filter(
+      (mod) => mod.isDependency && !mod.otherLoader
+    );
   }
 
   /** Non-empty result sections (by environment / project type) for the template. */
@@ -225,6 +281,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     this.invalidLoaderMods = [];
     this.unresolvedMods = [];
     this.manualDownloads = [];
+    this.fallbackCandidates.clear();
     this.processedFilesNames = [];
     this.transientErrorFiles.clear();
     this.toProcess = [];
@@ -420,6 +477,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         if (curseforgeResult) return true;
       }
 
+      if (await this.tryOtherLoader(file, mcVersion)) return true;
+
       if (
         !this.invalidLoaderMods.some((m) => m.file.name === file.name) &&
         !this.unavailableMods.some((m) => m.file.name === file.name)
@@ -468,7 +527,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     // Fetch project data first to determine project type and loader requirements
     const projectData = await this.loadProjectData(
       versionData.project_id,
-      file
+      file,
+      versionData
     );
     if (!projectData) return false;
 
@@ -545,6 +605,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     const mod = candidate.mod;
 
     if (candidate.kind === 'invalidLoader') {
+      this.recordFallback(file, {
+        source: 'curseforge',
+        mod,
+        installed: curseforgeFile
+      });
       if (
         this.invalidLoaderMods.some((m) => m.file == file) ||
         this.unavailableMods.some((m) => m.file == file)
@@ -646,17 +711,143 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     );
     if (versionIndexes.length == 0) return { kind: 'unavailable', mod };
 
+    const targetFiles = await this.fetchCurseforgeFiles(versionIndexes);
+    if (targetFiles.length == 0) return { kind: 'none' };
+    return { kind: 'ok', mod, targetFiles };
+  }
+
+  /** Loads the CurseForge files of the given indexes, skipping failures. */
+  private async fetchCurseforgeFiles(
+    indexes: ModFileIndex[]
+  ): Promise<CurseforgeFile[]> {
     const files = await Promise.all(
-      versionIndexes.map((index) =>
+      indexes.map((index) =>
         firstValueFrom(this.curseforge.getFileFromIndex(index.fileId))
       )
     );
-    const targetFiles = files.filter(
+    return files.filter(
       (f): f is CurseforgeFile =>
         f != null && !this.curseforge.isAnnotatedError(f)
     );
-    if (targetFiles.length == 0) return { kind: 'none' };
-    return { kind: 'ok', mod, targetFiles };
+  }
+
+  private recordFallback(file: File, candidate: FallbackCandidate) {
+    const list = this.fallbackCandidates.get(file) ?? [];
+    list.push(candidate);
+    this.fallbackCandidates.set(file, list);
+  }
+
+  /**
+   * Last resort for a mod without a build for the selected loader: looks for
+   * builds of the selected MC version on another loader and shows them as a
+   * card marked with that loader. Returns false when none exists.
+   */
+  private async tryOtherLoader(
+    file: File,
+    mcVersion: MinecraftVersion
+  ): Promise<boolean> {
+    for (const candidate of this.fallbackCandidates.get(file) ?? []) {
+      const build =
+        candidate.source === 'modrinth'
+          ? await this.findModrinthOtherLoader(candidate, file, mcVersion)
+          : await this.findCurseforgeOtherLoader(candidate, mcVersion);
+      if (!build) continue;
+      this.removePreviousErrors(file);
+      if (!this.availableMods.some((m) => m.project.id === build.project.id)) {
+        this.availableMods.push({
+          versions: this.annotateVersionStatus(
+            build.installed,
+            build.versions as ExtendedVersion[],
+            mcVersion.version
+          ),
+          project: build.project,
+          isDependency: false,
+          originalFile: file,
+          environment: build.environment,
+          site: build.site,
+          otherLoader: build.loader,
+          note: dependencyNote(build.project.id) ?? undefined,
+          loaderNote: describeOtherLoader(
+            build.loader,
+            mcVersion.version,
+            this.loader
+          )
+        });
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private async findModrinthOtherLoader(
+    candidate: Extract<FallbackCandidate, { source: 'modrinth' }>,
+    file: File,
+    mcVersion: MinecraftVersion
+  ): Promise<OtherLoaderBuild | null> {
+    const versions = await this.loadVersionsData(
+      candidate.project.id,
+      mcVersion.version,
+      fallbackLoaders(this.loader),
+      file
+    );
+    const pick = versions
+      ? pickFallbackBuilds(
+          this.loader,
+          mcVersion.version,
+          versions,
+          (v) => v.loaders,
+          (v) => v.game_versions
+        )
+      : null;
+    if (!pick) return null;
+    return {
+      project: candidate.project,
+      versions: pick.items,
+      installed: candidate.installed,
+      loader: pick.loader,
+      environment: classifyEnvironment({
+        projectType: candidate.project.project_type,
+        modrinthServerSide: candidate.project.server_side
+      })
+    };
+  }
+
+  private async findCurseforgeOtherLoader(
+    candidate: Extract<FallbackCandidate, { source: 'curseforge' }>,
+    mcVersion: MinecraftVersion
+  ): Promise<OtherLoaderBuild | null> {
+    const { mod, installed } = candidate;
+    const pick = pickFallbackBuilds(
+      this.loader,
+      mcVersion.version,
+      mod.latestFilesIndexes,
+      (index) => {
+        const loader =
+          this.interoperability.convertCurseforgeLoaderToModrinthLoader(
+            index.modLoader
+          );
+        return loader ? [loader.toLowerCase()] : [];
+      },
+      (index) => [index.gameVersion]
+    );
+    if (!pick) return null;
+    const files = await this.fetchCurseforgeFiles(pick.items);
+    if (files.length == 0) return null;
+    const project =
+      this.interoperability.convertCurseforgeToModrinthProject(mod);
+    return {
+      project,
+      versions:
+        this.interoperability.convertCurseforgeToModrinthVersions(files),
+      installed:
+        this.interoperability.convertCurseforgeToModrinthVersion(installed),
+      loader: pick.loader,
+      environment: classifyEnvironment({
+        projectType: project.project_type,
+        cfGameVersions: installed.gameVersions
+      }),
+      site: 'curseforge'
+    };
   }
 
   /**
@@ -676,7 +867,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       return;
     }
     const mod = this.availableMods.find((m) => m.originalFile === file);
-    if (!mod) return;
+    if (!mod || mod.loaderNote) return;
     try {
       const installed =
         cfFile ??
@@ -802,7 +993,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * @param file The file to process
    * @private
    */
-  private async loadProjectData(projectId: string, file: File) {
+  private async loadProjectData(
+    projectId: string,
+    file: File,
+    installed: ModrinthVersion
+  ) {
     const projectData = await firstValueFrom(
       this.modrinth.getProject(projectId)
     );
@@ -821,6 +1016,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         file,
         project_url: projectData.project_url,
         project: projectData
+      });
+      this.recordFallback(file, {
+        source: 'modrinth',
+        project: projectData,
+        installed
       });
       return null;
     }
@@ -1513,7 +1713,12 @@ export class ModPanelComponent implements OnInit, OnDestroy {
               );
             });
 
-            return finished$;
+            return finished$.pipe(
+              concatMap(() =>
+                from(this.processOtherLoaderDependencies(mcVersion))
+              ),
+              map(() => true)
+            );
           }),
           tap(() => {
             // Ensure the bar hits 100% before the delay
@@ -1545,6 +1750,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     finished$: Observable<boolean>;
   } {
     const allDependencies = this.availableMods
+      .filter((mod) => !mod.otherLoader)
       .flatMap(
         (mod) =>
           (mod.versions.find((v) => v.selected) || mod.versions[0])
@@ -1619,6 +1825,132 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     );
 
     return { progress$: progress$.asObservable(), finished$ };
+  }
+
+  /**
+   * Resolves the required dependencies of other-loader cards on the same
+   * loader and exact MC version as the card that needs them. They go into
+   * their own list; projects already in the results are skipped.
+   */
+  private async processOtherLoaderDependencies(
+    mcVersion: MinecraftVersion
+  ): Promise<void> {
+    try {
+      const cards = this.availableMods.filter(
+        (mod) => mod.otherLoader && !mod.isDependency
+      );
+      const byLoader = collectDependencyIds(
+        cards.map((mod) => ({
+          loader: mod.otherLoader!,
+          dependencies:
+            (mod.versions.find((v) => v.selected) ?? mod.versions[0])
+              ?.dependencies ?? []
+        })),
+        new Set(this.availableMods.map((mod) => mod.project.id))
+      );
+      for (const [loader, ids] of byLoader) {
+        const projects = await firstValueFrom(this.modrinth.getProjects(ids));
+        if (this.modrinth.isAnnotatedError(projects)) continue;
+        for (const id of ids) {
+          if (connectorReplacement(id, this.loader)) {
+            if (await this.addForgifiedFabricApi(mcVersion)) continue;
+          }
+          const project = projects[id];
+          if (project && !this.modrinth.isAnnotatedError(project)) {
+            await this.addOtherLoaderDependency(project, loader, mcVersion);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error processing other-loader dependencies:', error);
+    }
+  }
+
+  /**
+   * Adds Forgified Fabric API (newest build for the selected loader and MC
+   * version) as the stand-in for Fabric API. True when it is in the results
+   * afterwards, false when no build exists (caller keeps Fabric API).
+   */
+  private async addForgifiedFabricApi(
+    mcVersion: MinecraftVersion
+  ): Promise<boolean> {
+    if (
+      this.availableMods.some((m) => m.project.id === FORGIFIED_FABRIC_API_ID)
+    ) {
+      return true;
+    }
+    const project = await firstValueFrom(
+      this.modrinth.getProject(FORGIFIED_FABRIC_API_ID)
+    );
+    if (this.modrinth.isAnnotatedError(project)) return false;
+    const loader = this.loader.toLowerCase();
+    const versions = await this.loadVersionsData(
+      project.id,
+      mcVersion.version,
+      [loader],
+      new File([], `dependency: ${project.id}`)
+    );
+    const matching = filterBuilds(
+      loader,
+      mcVersion.version,
+      versions ?? [],
+      (v) => v.loaders,
+      (v) => v.game_versions
+    );
+    if (matching.length == 0) return false;
+    this.availableMods.push({
+      versions: this.annotateVersionStatus(
+        null,
+        matching as ExtendedVersion[],
+        mcVersion.version
+      ),
+      project,
+      isDependency: true,
+      otherLoader: loader,
+      loaderNote: FORGIFIED_LABEL,
+      environment: classifyEnvironment({
+        projectType: project.project_type,
+        modrinthServerSide: project.server_side
+      })
+    });
+    return true;
+  }
+
+  private async addOtherLoaderDependency(
+    project: ModrinthProject,
+    loader: string,
+    mcVersion: MinecraftVersion
+  ): Promise<void> {
+    const versions = await this.loadVersionsData(
+      project.id,
+      mcVersion.version,
+      [loader],
+      new File([], `dependency: ${project.id}`)
+    );
+    const matching = filterBuilds(
+      loader,
+      mcVersion.version,
+      versions ?? [],
+      (v) => v.loaders,
+      (v) => v.game_versions
+    );
+    if (matching.length == 0) return;
+    this.availableMods.push({
+      versions: this.annotateVersionStatus(
+        null,
+        matching as ExtendedVersion[],
+        mcVersion.version
+      ),
+      project,
+      isDependency: true,
+      otherLoader: loader,
+      loaderNote: describeOtherLoader(loader, mcVersion.version, this.loader),
+      note: dependencyNote(project.id) ?? undefined,
+      environment: classifyEnvironment({
+        projectType: project.project_type,
+        modrinthServerSide: project.server_side
+      })
+    });
   }
 
   private async processDependencyWithProject(
@@ -1697,7 +2029,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    */
   downloadGroup(key: ResultGroup) {
     const mods = groupByResultGroup(
-      this.availableMods.filter((mod) => !mod.isDependency)
+      this.availableMods.filter((mod) => !mod.isDependency && !mod.otherLoader)
     )[key];
     const files = mods
       .map((mod) => {
@@ -1706,6 +2038,17 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       })
       .filter((file): file is NonNullable<typeof file> => !!file);
     this.downloadMultiple(files, `${key}.zip`);
+  }
+
+  /** Downloads the mods that were found on another loader (zip). */
+  downloadOtherLoader() {
+    const files = this.otherLoaderMods
+      .map((mod) => {
+        const version = mod.versions.find((v) => v.selected) ?? mod.versions[0];
+        return version?.files.find((f) => f.primary) ?? version?.files[0];
+      })
+      .filter((file): file is NonNullable<typeof file> => !!file);
+    this.downloadMultiple(files, 'other-loader.zip');
   }
 
   /**
