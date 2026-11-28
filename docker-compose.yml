@@ -2,6 +2,7 @@ services:
   mod-updater:
     build: .
     image: mod-updater:latest
+    pull_policy: build
     container_name: mod-updater
     ports:
       - "8080:8080"
