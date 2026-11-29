@@ -593,6 +593,7 @@ describe('ModPanelComponent', () => {
         'Fabric build for 1.21.1 — you selected NeoForge'
       );
       expect(mod.versions.map((v) => v.id)).toEqual(['f']);
+      expect(mod.original?.fileName).toBe('a.jar');
       expect(component.invalidLoaderMods.length).toBe(0);
       expect(component.unresolvedMods.length).toBe(0);
     });

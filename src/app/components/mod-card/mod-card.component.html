@@ -61,6 +61,14 @@
             >
           </p>
         </div>
+        @if (originalLine) {
+          <p
+            class="truncate text-xs italic text-gray-500 dark:text-slate-400"
+            [title]="originalLine"
+          >
+            {{ originalLine }}
+          </p>
+        }
         <p class="text-gray-700 dark:text-slate-200">
           {{ project.description }}
         </p>
@@ -376,6 +384,14 @@
           >
         </h2>
       </div>
+      @if (originalLine) {
+        <p
+          class="truncate text-xs italic text-gray-500 dark:text-slate-400"
+          [title]="originalLine"
+        >
+          {{ originalLine }}
+        </p>
+      }
       <div class="flex w-full flex-row items-center justify-start gap-x-1">
         <svg
           xmlns="http://www.w3.org/2000/svg"

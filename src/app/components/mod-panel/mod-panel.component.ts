@@ -96,6 +96,11 @@ import {
   filterBuilds,
   pickFallbackBuilds
 } from '../../libraries/loader-fallback/loader-fallback';
+import {
+  enrichFromModrinth,
+  OriginalVersion,
+  originalFromCurseforgeFile
+} from '../../libraries/original-version/original-version';
 
 export enum SortOption {
   Default = 'Default Order',
@@ -124,6 +129,8 @@ export interface Mod {
   otherLoader?: string;
   /** Extra hint, for example for Fabric API on Connector setups. */
   note?: string;
+  /** What the input (jar / pack entry) had, shown under the title. */
+  original?: OriginalVersion;
 }
 
 /** A mod without a build for the selected loader, kept to look for other loaders later. */
@@ -206,6 +213,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   toProcess: File[] = [];
   /** Items cut from a run to stay under the rate limit; "Scan these" runs them. */
   skipped = new SkipQueue<File, ModpackHashItem>();
+  /** Modrinth version found by sha1 for each processed file (for the card's original line). */
+  private installedVersions = new WeakMap<File, ModrinthVersion>();
   collapse = new CollapseState();
   /** Items per run; a test can lower it through localStorage (read once). */
   private readonly itemCap = readItemCap(localStorage);
@@ -430,8 +439,30 @@ export class ModPanelComponent implements OnInit, OnDestroy {
    * @param mcVersion The selected minecraft version
    * @param hash The hash of the file
    * @param cfFile The already resolved CurseForge file (CurseForge pack items)
+   * @param original What the input had; defaults to the file's own name
    */
   async processFile(
+    file: File,
+    mcVersion: MinecraftVersion,
+    hash?: string,
+    cfFile?: CurseforgeFile,
+    original?: OriginalVersion
+  ): Promise<boolean> {
+    const found = await this.lookupFile(file, mcVersion, hash, cfFile);
+    this.attachOriginal(file, original ?? { fileName: file.name });
+    return found;
+  }
+
+  /** Puts the original on the cards made from `file`, enriched from its Modrinth version if known. */
+  private attachOriginal(file: File, original: OriginalVersion) {
+    const installed = this.installedVersions.get(file);
+    const full = installed ? enrichFromModrinth(original, installed) : original;
+    for (const mod of this.availableMods) {
+      if (mod.originalFile === file) mod.original = full;
+    }
+  }
+
+  private async lookupFile(
     file: File,
     mcVersion: MinecraftVersion,
     hash?: string,
@@ -1001,6 +1032,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       await this.handleAnnotatedErrorSilent(versionData, file);
       return null;
     }
+    this.installedVersions.set(file, versionData);
     return versionData;
   }
 
@@ -1524,7 +1556,10 @@ export class ModPanelComponent implements OnInit, OnDestroy {
               new File([], `[${item.modpackFile}] ${item.name}`),
               mcVersion,
               item.hash,
+              item.cfFile,
               item.cfFile
+                ? originalFromCurseforgeFile(item.cfFile)
+                : { fileName: item.name }
             )
           ).pipe(
             catchError(() => of(false)),
@@ -1663,7 +1698,8 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       versions: [version],
       project: kept.project,
       isDependency: false,
-      environment: kept.environment
+      environment: kept.environment,
+      original: kept.original
     });
   }
 

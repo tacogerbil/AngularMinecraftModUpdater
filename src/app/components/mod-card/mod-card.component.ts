@@ -7,6 +7,10 @@ import {
   VersionStatus
 } from '../mod-panel/mod-panel.component';
 import { Site, siteName } from '../../libraries/site-compare/site-compare';
+import {
+  describeOriginal,
+  OriginalVersion
+} from '../../libraries/original-version/original-version';
 import { animate, style, transition, trigger } from '@angular/animations';
 
 @Component({
@@ -38,6 +42,8 @@ export class ModCardComponent {
   @Input() loaderNote?: string;
   /** Extra hint line (for example for Fabric API). */
   @Input() note?: string;
+  /** What the input had; shown under the title. */
+  @Input() original?: OriginalVersion;
   @Output() siteSwitch = new EventEmitter<void>();
   readonly siteLabel = siteName;
 
@@ -51,6 +57,11 @@ export class ModCardComponent {
   set selectedVersion(version: ExtendedVersion) {
     this.versions.find((v) => v.selected)!.selected = false;
     this.versions.find((v) => v.id === version.id)!.selected = true;
+  }
+
+  /** "(was: file.jar · MC 1.20.1 · Forge · unchanged)" or null. */
+  get originalLine(): string | null {
+    return describeOriginal(this.original, this.selectedVersion);
   }
 
   get fileUrl() {

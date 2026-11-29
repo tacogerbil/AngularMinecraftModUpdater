@@ -1,6 +1,10 @@
 import { CurseforgeFile, CurseforgeMod } from './types.curseforge';
 import { ModrinthProject, ModrinthVersion } from '../modrinth/types.modrinth';
 import { Interoperability } from '../interop/interoperability';
+import {
+  OriginalVersion,
+  originalFromCurseforgeFile
+} from '../original-version/original-version';
 import { classifyEnvironment, Environment } from '../environment/environment';
 import {
   DownloadChoice,
@@ -25,6 +29,8 @@ export interface KeptPackMod {
   project: ModrinthProject;
   version: ModrinthVersion;
   environment: Environment;
+  /** What the pack had for this file. */
+  original: OriginalVersion;
 }
 
 /** A pack file with no usable download link. */
@@ -57,7 +63,8 @@ export function buildPackResult(
       projectType: project.project_type,
       modrinthServerSide: entry.modrinthProject?.server_side,
       cfGameVersions: entry.file.gameVersions
-    })
+    }),
+    original: originalFromCurseforgeFile(entry.file)
   };
 }
 
