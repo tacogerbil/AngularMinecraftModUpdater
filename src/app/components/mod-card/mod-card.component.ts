@@ -11,6 +11,11 @@ import {
   describeOriginal,
   OriginalVersion
 } from '../../libraries/original-version/original-version';
+import { Environment } from '../../libraries/environment/environment';
+import {
+  environmentLabel,
+  EnvironmentLabel
+} from '../../libraries/environment/environment-label';
 import { animate, style, transition, trigger } from '@angular/animations';
 
 @Component({
@@ -44,6 +49,8 @@ export class ModCardComponent {
   @Input() note?: string;
   /** What the input had; shown under the title. */
   @Input() original?: OriginalVersion;
+  /** Classified environment of the mod; drives the Client/Server label. */
+  @Input() environment?: Environment;
   @Output() siteSwitch = new EventEmitter<void>();
   readonly siteLabel = siteName;
 
@@ -57,6 +64,15 @@ export class ModCardComponent {
   set selectedVersion(version: ExtendedVersion) {
     this.versions.find((v) => v.selected)!.selected = false;
     this.versions.find((v) => v.id === version.id)!.selected = true;
+  }
+
+  /** Label and icon for where the mod has to be installed. */
+  get envLabel(): EnvironmentLabel {
+    return environmentLabel({
+      environment: this.environment,
+      serverSide: this.project?.server_side,
+      projectType: this.project?.project_type
+    });
   }
 
   /** "(was: file.jar · MC 1.20.1 · Forge · unchanged)" or null. */

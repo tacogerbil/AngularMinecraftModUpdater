@@ -22,6 +22,8 @@ import {
   VersionsService
 } from '../../services/versions.service';
 import { HttpClient } from '@angular/common/http';
+import { needsEnvironmentScrape } from '../../libraries/cf-environment/cf-environment';
+import { CfEnvironmentService } from '../../services/cf-environment.service';
 import { AnnotatedError } from '../../libraries/BaseApiProvider';
 import {
   Modpack,
@@ -244,6 +246,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   private http = inject(HttpClient);
   private modrinth = inject(ModrinthService);
   private curseforge = inject(CurseforgeService);
+  private cfEnvironment = inject(CfEnvironmentService);
   private github = inject(GitHubService);
   private interoperability = inject(InteroperabilityService);
 
@@ -1144,9 +1147,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     };
     if (!existing) {
       this.availableMods.push(entry);
+      this.refineEnvironment(entry);
     } else if (existing.isDependency && !existing.otherLoader) {
       // A later scan (skipped items) found a mod that an earlier run pulled in as a dependency
       Object.assign(existing, entry);
+      this.refineEnvironment(existing);
     }
     if (original_file) {
       this.transientErrorFiles.delete(original_file.name);
@@ -1694,13 +1699,28 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       versionStatus: VersionStatus.Unspecified,
       selected: true
     };
-    this.availableMods.push({
+    const entry: Mod = {
       versions: [version],
       project: kept.project,
       isDependency: false,
       environment: kept.environment,
       original: kept.original
-    });
+    };
+    this.availableMods.push(entry);
+    this.refineEnvironment(entry);
+  }
+
+  /**
+   * Background: asks the CurseForge page for the environment of a CurseForge
+   * mod that is still unclassified, then moves it to the right section.
+   */
+  private refineEnvironment(mod: Mod) {
+    if (!needsEnvironmentScrape(mod)) return;
+    void this.cfEnvironment
+      .lookup(mod.project.id, mod.project.project_url)
+      .then((environment) => {
+        if (environment) mod.environment = environment;
+      });
   }
 
   /** Lists a pack file that has to be downloaded by hand. */

@@ -74,7 +74,7 @@
         </p>
         <div class="flex flex-row gap-x-3 text-sm">
           <span class="flex flex-wrap items-center gap-x-1">
-            @if (project.server_side !== "unsupported") {
+            @if (envLabel.icon === "globe") {
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="14"
@@ -93,7 +93,7 @@
                 ></path>
               </svg>
             }
-            @if (project.server_side === "unsupported") {
+            @if (envLabel.icon === "monitor") {
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="14"
@@ -114,19 +114,7 @@
                 ></path>
               </svg>
             }
-            <span>
-              @switch (project.server_side) {
-                @case ("required") {
-                  <span>Server</span>
-                }
-                @case ("optional") {
-                  <span>Client or Server</span>
-                }
-                @default {
-                  <span>Client</span>
-                }
-              }
-            </span>
+            <span>{{ envLabel.text }}</span>
           </span>
           <button
             [attr.aria-label]="
