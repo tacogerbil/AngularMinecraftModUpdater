@@ -92,62 +92,76 @@
           </div>
         </div>
         @for (section of modSections; track section.key) {
-          <div class="flex items-center justify-between pt-4">
-            <p class="text-lg font-bold dark:text-slate-100">
-              {{ section.title }} ({{ section.mods.length }})
-            </p>
+          <app-section-header
+            [title]="section.title"
+            [count]="section.mods.length"
+            [collapsed]="collapse.isCollapsed(section.key)"
+            (toggle)="collapse.toggle(section.key)"
+          >
             <button
               (click)="downloadGroup(section.key)"
               class="rounded-lg bg-white px-3 py-1 text-sm ring-1 ring-inset ring-gray-300 hover:underline dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-500"
             >
               Download all
             </button>
-          </div>
-          <app-mod-list
-            [mods]="section.mods"
-            [view]="availableModsView"
-            [order]="order"
-          />
+          </app-section-header>
+          @if (!collapse.isCollapsed(section.key)) {
+            <app-mod-list
+              [mods]="section.mods"
+              [view]="availableModsView"
+              [order]="order"
+            />
+          }
         }
         @if (otherLoaderMods.length > 0) {
-          <div class="flex items-center justify-between pt-4">
-            <p class="text-lg font-bold dark:text-slate-100">
-              Found for {{ selectedMcVersion }} on another loader ({{
-                otherLoaderMods.length
-              }})
-            </p>
+          <app-section-header
+            [title]="'Found for ' + selectedMcVersion + ' on another loader'"
+            [count]="otherLoaderMods.length"
+            [collapsed]="collapse.isCollapsed('other-loader')"
+            (toggle)="collapse.toggle('other-loader')"
+          >
             <button
               (click)="downloadOtherLoader()"
               class="rounded-lg bg-white px-3 py-1 text-sm ring-1 ring-inset ring-gray-300 hover:underline dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-500"
             >
               Download all
             </button>
-          </div>
-          <app-mod-list
-            [mods]="otherLoaderMods"
-            [view]="availableModsView"
-            [order]="order"
-          />
+          </app-section-header>
+          @if (!collapse.isCollapsed("other-loader")) {
+            <app-mod-list
+              [mods]="otherLoaderMods"
+              [view]="availableModsView"
+              [order]="order"
+            />
+          }
         }
         @if (otherLoaderDependencies.length > 0) {
-          <p class="pt-4 text-lg font-bold dark:text-slate-100">
-            Dependencies of other-loader mods
-          </p>
-          <app-mod-list
-            [mods]="otherLoaderDependencies"
-            [view]="availableModsView"
-            [order]="order"
+          <app-section-header
+            title="Dependencies of other-loader mods"
+            [collapsed]="collapse.isCollapsed('other-loader-deps')"
+            (toggle)="collapse.toggle('other-loader-deps')"
           />
+          @if (!collapse.isCollapsed("other-loader-deps")) {
+            <app-mod-list
+              [mods]="otherLoaderDependencies"
+              [view]="availableModsView"
+              [order]="order"
+            />
+          }
         }
         @if (dependencyMods.length > 0) {
-          <p class="pt-4 text-lg font-bold dark:text-slate-100">
-            Required Dependencies
-          </p>
-          <app-mod-list
-            [mods]="dependencyMods"
-            [view]="availableModsView"
-            [order]="order"
+          <app-section-header
+            title="Required Dependencies"
+            [collapsed]="collapse.isCollapsed('dependencies')"
+            (toggle)="collapse.toggle('dependencies')"
           />
+          @if (!collapse.isCollapsed("dependencies")) {
+            <app-mod-list
+              [mods]="dependencyMods"
+              [view]="availableModsView"
+              [order]="order"
+            />
+          }
         }
         <div
           class="flex justify-between rounded-lg bg-white px-4 py-2 dark:bg-slate-800 dark:text-slate-300"
@@ -223,6 +237,13 @@
           </span>
         </div>
       </section>
+    }
+    @if (skipped.size > 0) {
+      <app-skipped-section
+        [names]="skipped.names"
+        [busy]="loading"
+        (scan)="scanSkipped()"
+      />
     }
     @if (manualDownloads.length > 0) {
       <app-mod-info-section

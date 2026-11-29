@@ -34,6 +34,9 @@ import { PackModeSelectorComponent } from './components/pack-mode-selector/pack-
 import { ModInfoSectionComponent } from './components/mod-info-section/mod-info-section.component';
 import { DependencyMapComponent } from './components/dependency-map/dependency-map.component';
 import { ScriptGeneratorComponent } from './components/mod-panel/script-generator/script-generator.component';
+import { ResourcePackPanelComponent } from './components/resource-pack-panel/resource-pack-panel.component';
+import { SectionHeaderComponent } from './components/section-header/section-header.component';
+import { SkippedSectionComponent } from './components/skipped-section/skipped-section.component';
 
 @NgModule({
   declarations: [
@@ -59,7 +62,10 @@ import { ScriptGeneratorComponent } from './components/mod-panel/script-generato
     ModInfoSectionComponent,
     ScriptGeneratorComponent,
     PackModeSelectorComponent,
-    DependencyMapComponent
+    DependencyMapComponent,
+    ResourcePackPanelComponent,
+    SectionHeaderComponent,
+    SkippedSectionComponent
   ],
   bootstrap: [AppComponent],
   imports: [

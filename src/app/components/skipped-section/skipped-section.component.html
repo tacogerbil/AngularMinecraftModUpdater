@@ -1,0 +1,32 @@
+<section class="mt-4" data-testid="skipped-section">
+  <app-section-header
+    title="Skipped to avoid the rate limit"
+    [count]="names.length"
+    [collapsed]="collapse.isCollapsed('skipped')"
+    (toggle)="collapse.toggle('skipped')"
+  >
+    @let wait = secondsUntilReset$ | async;
+    <button
+      type="button"
+      data-testid="scan-skipped"
+      class="rounded-lg bg-white px-3 py-1 text-sm ring-1 ring-inset ring-gray-300 hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:no-underline dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-500"
+      [disabled]="busy || (wait ?? 0) > 0"
+      (click)="scan.emit()"
+    >
+      {{ label(wait) }}
+    </button>
+  </app-section-header>
+  @if (!collapse.isCollapsed("skipped")) {
+    <div
+      class="mt-2 flex w-full flex-row flex-wrap items-center gap-y-2 rounded-lg bg-white p-2 ring-2 ring-yellow-100 dark:bg-slate-800 dark:ring-yellow-300"
+    >
+      @for (name of names; track $index) {
+        <p
+          class="mr-2 rounded-lg bg-yellow-100 px-2 py-1 text-sm font-medium text-gray-700 dark:bg-yellow-300"
+        >
+          {{ name }}
+        </p>
+      }
+    </div>
+  }
+</section>

@@ -1,0 +1,260 @@
+<div
+  class="mx-auto flex w-full max-w-4xl flex-col items-center gap-4 px-4 pb-8"
+>
+  <ngx-dropzone
+    (change)="onSelect($event)"
+    [multiple]="true"
+    accept=".zip"
+    class="important w-full max-w-[85vw] xl:max-w-[75rem] dark:!border-slate-300 dark:!bg-slate-900 dark:!text-slate-200"
+    aria-label="Drop resource pack zip files"
+  >
+    <ngx-dropzone-label class="p-4">
+      Drop resource pack .zip files (each drop adds to the list)
+    </ngx-dropzone-label>
+  </ngx-dropzone>
+
+  @if (loading) {
+    <div
+      class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"
+    >
+      <app-loading-indicator />
+      <span>Reading packs &amp; looking up metadata...</span>
+    </div>
+  }
+
+  @if (notes.length > 0) {
+    <div
+      class="w-full rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+      data-testid="rp-notes"
+    >
+      @for (note of notes; track $index) {
+        <div>{{ note }}</div>
+      }
+    </div>
+  }
+
+  @if (rows.length > 0) {
+    @if (targetFormatInfo.fromMcVersion) {
+      <div
+        class="w-full rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+        data-testid="rp-format-notice"
+      >
+        Built for Minecraft {{ selectedMcVersion }} (pack format
+        {{ targetFormatInfo.packFormat }})
+      </div>
+    } @else {
+      <div
+        class="w-full rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200"
+        data-testid="rp-format-notice"
+      >
+        @if (selectedMcVersion) {
+          Unknown pack format for Minecraft {{ selectedMcVersion }} — using top
+          pack's pack format {{ targetFormatInfo.packFormat }}.
+        } @else {
+          No Minecraft version selected — using top pack's pack format
+          {{ targetFormatInfo.packFormat }}.
+        }
+      </div>
+    }
+  }
+
+  @if (rows.length > 0) {
+    <div class="flex w-full items-center justify-between">
+      <div class="text-sm text-slate-600 dark:text-slate-300">
+        <strong>{{ rows.length }}</strong> pack(s) — top = highest priority
+        (drag rows to reorder)
+      </div>
+      <div class="flex items-center gap-2">
+        @if (manualOrder) {
+          <button
+            type="button"
+            (click)="resetOrder()"
+            class="rounded border border-slate-400 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            Reset auto order
+          </button>
+        }
+        <button
+          type="button"
+          (click)="buildServerPack()"
+          [disabled]="building"
+          data-testid="build-server-pack"
+          class="rounded bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+        >
+          {{ building ? "Building..." : "Build server pack" }}
+        </button>
+      </div>
+    </div>
+
+    @if (lastBuild) {
+      <div
+        class="w-full rounded-lg border px-3 py-2 text-sm"
+        [ngClass]="
+          exceedsLimit
+            ? 'border-red-500 bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-200'
+            : 'border-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+        "
+        data-testid="rp-build-result"
+      >
+        <div>
+          Built <code>server-resourcepack.zip</code> ({{
+            formatBytes(lastBuild.sizeBytes)
+          }}, pack_format {{ lastBuild.packFormat }}).
+          @if (exceedsLimit) {
+            <strong class="ml-1">
+              Warning: exceeds Minecraft's 250 MiB server resource pack limit!
+            </strong>
+          }
+        </div>
+        @if (lastBuild.warnings.length > 0) {
+          <ul class="mt-1 list-disc pl-5 text-xs">
+            @for (w of lastBuild.warnings; track $index) {
+              <li>{{ w }}</li>
+            }
+          </ul>
+        }
+      </div>
+    }
+
+    <div class="flex w-full flex-col gap-2" data-testid="rp-list">
+      @for (row of rows; track row.pack.input.id; let i = $index) {
+        <div
+          draggable="true"
+          (dragstart)="onDragStart(i)"
+          (dragover)="onDragOver($event, i)"
+          (drop)="onDrop($event, i)"
+          (dragend)="onDragEnd()"
+          data-testid="rp-row"
+          class="flex flex-col gap-2 rounded-lg border p-3 transition-colors"
+          [ngClass]="{
+            'border-amber-500 bg-amber-50/70 dark:border-amber-500 dark:bg-amber-950/30':
+              row.order.checkThis,
+            'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-800':
+              !row.order.checkThis,
+            'ring-2 ring-sky-400': dragOverIndex === i
+          }"
+        >
+          <div class="flex items-center gap-3">
+            <span
+              class="cursor-grab select-none font-mono text-xs text-slate-400"
+              title="Drag to reorder"
+            >
+              #{{ i + 1 }} ⋮⋮
+            </span>
+
+            @if (row.pack.iconDataUrl || row.pack.input.meta.iconUrl) {
+              <img
+                [src]="row.pack.iconDataUrl || row.pack.input.meta.iconUrl"
+                alt=""
+                class="h-10 w-10 rounded object-cover"
+              />
+            } @else {
+              <div
+                class="flex h-10 w-10 items-center justify-center rounded bg-slate-200 text-xs font-bold text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+              >
+                RP
+              </div>
+            }
+
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  class="truncate font-semibold text-slate-900 dark:text-slate-100"
+                  data-testid="rp-name"
+                >
+                  {{ row.pack.input.displayName }}
+                </span>
+                <span
+                  class="rounded px-1.5 py-0.5 text-xs font-medium"
+                  [ngClass]="{
+                    'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200':
+                      row.pack.input.meta.source === 'modrinth',
+                    'bg-orange-100 text-orange-800 dark:bg-orange-900/60 dark:text-orange-200':
+                      row.pack.input.meta.source === 'curseforge',
+                    'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200':
+                      row.pack.input.meta.source === 'local'
+                  }"
+                  data-testid="rp-source"
+                >
+                  {{ sourceLabel(row.pack.input.meta.source) }}
+                </span>
+                @if (row.order.checkThis) {
+                  <span
+                    class="rounded bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-white"
+                    data-testid="rp-check-this"
+                  >
+                    check this
+                  </span>
+                }
+              </div>
+              <div
+                class="text-xs text-slate-600 dark:text-slate-300"
+                data-testid="rp-reason"
+              >
+                {{ row.order.reason }}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                (click)="moveRow(i, i - 1)"
+                [disabled]="i === 0"
+                title="Move up"
+                class="rounded px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                (click)="moveRow(i, i + 1)"
+                [disabled]="i === rows.length - 1"
+                title="Move down"
+                class="rounded px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                ▼
+              </button>
+              <button
+                type="button"
+                (click)="removePack(row.pack.input.id)"
+                title="Remove pack"
+                class="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-100 dark:text-red-400 dark:hover:bg-red-950/50"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          @if (row.order.clashes.length > 0) {
+            <div
+              class="flex flex-col gap-1 pl-8 text-xs text-slate-600 dark:text-slate-300"
+            >
+              @for (clash of row.order.clashes; track clash.otherId) {
+                <div>
+                  <button
+                    type="button"
+                    (click)="toggleClash(row.pack.input.id, clash.otherId)"
+                    class="underline decoration-dotted hover:text-slate-900 dark:hover:text-white"
+                    data-testid="rp-clash"
+                  >
+                    changes {{ clash.paths.length }} file(s) also in
+                    {{ clash.otherName }}
+                  </button>
+                  @if (isClashExpanded(row.pack.input.id, clash.otherId)) {
+                    <ul
+                      class="mt-1 max-h-40 overflow-y-auto rounded bg-slate-100 p-2 font-mono text-[11px] dark:bg-slate-900"
+                    >
+                      @for (path of clash.paths; track path) {
+                        <li>{{ path }}</li>
+                      }
+                    </ul>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+</div>

@@ -78,6 +78,13 @@ import {
   ResultGroup
 } from '../../libraries/environment/environment';
 import { toProxiedUrl } from '../../libraries/cdn-proxy';
+import { CollapseState } from '../../libraries/collapse/collapse-state';
+import {
+  readItemCap,
+  SkipQueue,
+  skippedMessage,
+  splitByCap
+} from '../../libraries/rate-limit-skip/rate-limit-skip';
 import {
   collectDependencyIds,
   connectorReplacement,
@@ -143,6 +150,9 @@ type CurseforgeCandidate =
 const isJsonManifest = (file: File) =>
   file.type === 'application/json' || file.name.endsWith('.json');
 
+/** A pack file's hash, tagged with the pack it came from. */
+export type ModpackHashItem = PackHashItem & { modpackFile: string };
+
 export interface ModSection {
   key: ResultGroup;
   title: string;
@@ -194,6 +204,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
   processedFilesNames: string[] = [];
   private transientErrorFiles = new Map<string, AnnotatedError>();
   toProcess: File[] = [];
+  /** Items cut from a run to stay under the rate limit; "Scan these" runs them. */
+  skipped = new SkipQueue<File, ModpackHashItem>();
+  collapse = new CollapseState();
+  /** Items per run; a test can lower it through localStorage (read once). */
+  private readonly itemCap = readItemCap(localStorage);
   mcVersions: MinecraftVersion[] = [];
   loader!: Loader;
   curseforgeSupport: boolean = false;
@@ -286,6 +301,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     this.processedFilesNames = [];
     this.transientErrorFiles.clear();
     this.toProcess = [];
+    this.skipped.clear();
   }
 
   updateSort(option: SortOption) {
@@ -1084,14 +1100,21 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       versionsData as ExtendedVersion[],
       this.mcVersions.find((v) => v.selected)!.version
     );
-    if (!this.availableMods.some((mod) => mod.project.id === projectData.id)) {
-      this.availableMods.push({
-        versions: annotatedVersions,
-        project: projectData,
-        isDependency: false,
-        originalFile: original_file,
-        environment
-      });
+    const existing = this.availableMods.find(
+      (mod) => mod.project.id === projectData.id
+    );
+    const entry: Mod = {
+      versions: annotatedVersions,
+      project: projectData,
+      isDependency: false,
+      originalFile: original_file,
+      environment
+    };
+    if (!existing) {
+      this.availableMods.push(entry);
+    } else if (existing.isDependency && !existing.otherLoader) {
+      // A later scan (skipped items) found a mod that an earlier run pulled in as a dependency
+      Object.assign(existing, entry);
     }
     if (original_file) {
       this.transientErrorFiles.delete(original_file.name);
@@ -1369,7 +1392,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     const modpackFiles = this.files
       .filter(isJsonManifest)
       .filter((file) => !packFiles.has(file));
-    const modHashes: Array<PackHashItem & { modpackFile: string }> =
+    const modHashes: ModpackHashItem[] =
       await this.processCurseforgePacks(curseforgePacks);
 
     for (const modpackFile of modpackFiles) {
@@ -1447,11 +1470,11 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       return [anyToProcess, of(true), of(1)];
     }
 
-    // Check file limit
-    const totalProcessCount = this.toProcess.length + modHashes.length;
-    if (totalProcessCount > 290) {
-      const excluded = totalProcessCount - 290;
-      const message = `${excluded} file${excluded > 1 ? 's' : ''} will not be processed to prevent rate limiting`;
+    // Items over the cap wait in the skipped list instead of being dropped
+    const split = splitByCap(this.toProcess, modHashes, this.itemCap);
+    const skippedCount = split.skippedFiles.length + split.skippedHashes.length;
+    if (skippedCount > 0) {
+      const message = skippedMessage(skippedCount);
       console.log(message);
       Swal.fire({
         position: 'top-end',
@@ -1461,20 +1484,32 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         timer: 3000,
         backdrop: `rgba(0, 0, 0, 0.0)`
       });
-      // Trim both arrays to fit within limit
-      const hashLimit = Math.min(
-        modHashes.length,
-        Math.floor(290 * (modHashes.length / totalProcessCount))
-      );
-      const fileLimit = 290 - hashLimit;
-      modHashes.splice(hashLimit);
-      this.toProcess.splice(fileLimit);
+      this.skipped.add(split.skippedFiles, split.skippedHashes);
     }
+    this.toProcess = split.files;
 
+    const [finalResult$, percent$] = this.processItems(
+      split.files,
+      split.hashes,
+      mcVersion
+    );
+    return [anyToProcess, finalResult$, percent$];
+  }
+
+  /**
+   * Looks the given files and pack hash items up in chunks.
+   * @returns [finished$, percent$] - finished$ emits once all chunks are done
+   * and takes the processed files out of the files list.
+   */
+  private processItems(
+    files: File[],
+    modHashes: ModpackHashItem[],
+    mcVersion: MinecraftVersion
+  ): [Observable<boolean>, Observable<number>] {
     // Set chunk size and initialize counters
     const CHUNK_SIZE = 30;
     let processedCounter = 0;
-    const totalToProcess = this.toProcess.length + modHashes.length;
+    const totalToProcess = files.length + modHashes.length;
     const percent$ = new Subject<number>();
 
     // Helper function to process a chunk of items (files or hashes)
@@ -1518,7 +1553,7 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     };
 
     // Combine files and hashes into a single array for processing
-    const allItems = [...this.toProcess, ...modHashes];
+    const allItems = [...files, ...modHashes];
 
     // Create batches of items to process in chunks
     const chunkedObservables = Array.from(
@@ -1536,14 +1571,16 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         percent$.complete();
         this.filesService.setFiles(
           this.files.filter(
-            (file) => this.processedFilesNames.indexOf(file.name) === -1
+            (file) =>
+              this.processedFilesNames.indexOf(file.name) === -1 &&
+              !this.skipped.has(file)
           )
         );
         this.toProcess = [];
       })
     );
 
-    return [anyToProcess, finalResult$, percent$];
+    return [finalResult$, percent$];
   }
 
   /**
@@ -1668,72 +1705,105 @@ export class ModPanelComponent implements OnInit, OnDestroy {
         this.loading = false;
         return;
       }
-
-      this.finishedSubscription?.unsubscribe();
-      this.percentSubscription?.unsubscribe();
-
-      // Allocate 85% of progress bar to primary file processing and 15% to dependency processing
-      // Guarantees progress weights are strictly within [0, 1] regardless of file count
-      const fileProcessingWeight = 0.85;
-      const dependencyProcessingWeight = 0.15;
-
-      // Initial File Processing
-      this.percentSubscription = initialPercent$.subscribe((percent) => {
-        this.loadingPercent = Math.min(
-          1,
-          Math.max(0, percent * fileProcessingWeight)
-        );
-      });
-
-      this.finishedSubscription = initialFinished$
-        .pipe(
-          // Dependency Processing
-          concatMap(() => {
-            const mcVersion: MinecraftVersion = this.mcVersions.find(
-              (v) => v.selected
-            )!;
-            const { progress$, finished$ } =
-              this.processDependencies(mcVersion);
-
-            // Switch from file progress to dependency progress
-            this.percentSubscription?.unsubscribe();
-            this.percentSubscription = progress$.subscribe((depPercent) => {
-              this.loadingPercent = Math.min(
-                1,
-                Math.max(
-                  fileProcessingWeight,
-                  fileProcessingWeight + depPercent * dependencyProcessingWeight
-                )
-              );
-            });
-
-            return finished$.pipe(
-              concatMap(() =>
-                from(this.processOtherLoaderDependencies(mcVersion))
-              ),
-              map(() => true)
-            );
-          }),
-          tap(() => {
-            // Ensure the bar hits 100% before the delay
-            this.loadingPercent = 1;
-          }),
-          delay(200), // Small delay for UX to show 100%
-          catchError((err) => {
-            console.error('Error during mod update process:', err);
-            return of(true);
-          }),
-          finalize(() => {
-            this.loading = false;
-            this.percentSubscription?.unsubscribe();
-          })
-        )
-        .subscribe();
+      this.runPipeline(initialFinished$, initialPercent$);
     } catch (err) {
       console.error('Error starting mod update process:', err);
       this.loading = false;
       this.percentSubscription?.unsubscribe();
     }
+  }
+
+  /**
+   * "Scan these": runs the items skipped for the rate limit (at most the cap;
+   * the rest stay skipped). Results are added to the existing sections.
+   */
+  async scanSkipped() {
+    if (this.loading || this.skipped.size === 0) return;
+    this.loading = true;
+    this.loadingPercent = 0;
+    try {
+      const mcVersion = this.mcVersions.find((v) => v.selected)!;
+      const batch = this.skipped.take(this.itemCap);
+      // Keep the files in the list so a failed lookup can be retried later
+      this.filesService.setFiles([...new Set([...this.files, ...batch.files])]);
+      this.toProcess = batch.files;
+      const [finished$, percent$] = this.processItems(
+        batch.files,
+        batch.hashes,
+        mcVersion
+      );
+      this.runPipeline(finished$, percent$);
+    } catch (err) {
+      console.error('Error scanning skipped items:', err);
+      this.loading = false;
+      this.percentSubscription?.unsubscribe();
+    }
+  }
+
+  /** Runs the file lookups, then the dependency passes, driving the progress bar. */
+  private runPipeline(
+    initialFinished$: Observable<boolean>,
+    initialPercent$: Observable<number>
+  ) {
+    this.finishedSubscription?.unsubscribe();
+    this.percentSubscription?.unsubscribe();
+
+    // Allocate 85% of progress bar to primary file processing and 15% to dependency processing
+    // Guarantees progress weights are strictly within [0, 1] regardless of file count
+    const fileProcessingWeight = 0.85;
+    const dependencyProcessingWeight = 0.15;
+
+    // Initial File Processing
+    this.percentSubscription = initialPercent$.subscribe((percent) => {
+      this.loadingPercent = Math.min(
+        1,
+        Math.max(0, percent * fileProcessingWeight)
+      );
+    });
+
+    this.finishedSubscription = initialFinished$
+      .pipe(
+        // Dependency Processing
+        concatMap(() => {
+          const mcVersion: MinecraftVersion = this.mcVersions.find(
+            (v) => v.selected
+          )!;
+          const { progress$, finished$ } = this.processDependencies(mcVersion);
+
+          // Switch from file progress to dependency progress
+          this.percentSubscription?.unsubscribe();
+          this.percentSubscription = progress$.subscribe((depPercent) => {
+            this.loadingPercent = Math.min(
+              1,
+              Math.max(
+                fileProcessingWeight,
+                fileProcessingWeight + depPercent * dependencyProcessingWeight
+              )
+            );
+          });
+
+          return finished$.pipe(
+            concatMap(() =>
+              from(this.processOtherLoaderDependencies(mcVersion))
+            ),
+            map(() => true)
+          );
+        }),
+        tap(() => {
+          // Ensure the bar hits 100% before the delay
+          this.loadingPercent = 1;
+        }),
+        delay(200), // Small delay for UX to show 100%
+        catchError((err) => {
+          console.error('Error during mod update process:', err);
+          return of(true);
+        }),
+        finalize(() => {
+          this.loading = false;
+          this.percentSubscription?.unsubscribe();
+        })
+      )
+      .subscribe();
   }
 
   /**

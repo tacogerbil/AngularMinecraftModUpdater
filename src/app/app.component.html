@@ -4,21 +4,64 @@
     <div class="mt-10">
       <app-title />
     </div>
-    <div class="my-5">
-      <app-description />
+    <div
+      class="mt-4 flex gap-1 rounded-lg bg-slate-200 p-1 dark:bg-slate-800"
+      role="tablist"
+    >
+      <button
+        type="button"
+        role="tab"
+        [attr.aria-selected]="activeTab === 'mods'"
+        (click)="activeTab = 'mods'"
+        data-testid="tab-mods"
+        class="rounded-md px-4 py-1.5 text-sm font-medium transition-colors"
+        [ngClass]="
+          activeTab === 'mods'
+            ? 'bg-white text-slate-900 shadow dark:bg-slate-700 dark:text-white'
+            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+        "
+      >
+        Mods
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [attr.aria-selected]="activeTab === 'resourcepacks'"
+        (click)="activeTab = 'resourcepacks'"
+        data-testid="tab-resourcepacks"
+        class="rounded-md px-4 py-1.5 text-sm font-medium transition-colors"
+        [ngClass]="
+          activeTab === 'resourcepacks'
+            ? 'bg-white text-slate-900 shadow dark:bg-slate-700 dark:text-white'
+            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+        "
+      >
+        Resource packs
+      </button>
     </div>
-    <div class="my-3 flex gap-x-4">
-      <app-loader-selector />
-      <app-version-selector />
-      <app-pack-mode-selector />
+    <div
+      [hidden]="activeTab !== 'mods'"
+      class="flex w-full flex-col items-center"
+    >
+      <div class="my-5">
+        <app-description />
+      </div>
+      <div class="my-3 flex gap-x-4">
+        <app-loader-selector />
+        <app-version-selector />
+        <app-pack-mode-selector />
+      </div>
+      <div>
+        <app-file-dropzone />
+      </div>
+      <div class="my-3 w-full">
+        <app-mod-panel />
+      </div>
+      <app-dependency-map class="w-full" />
     </div>
-    <div>
-      <app-file-dropzone />
+    <div [hidden]="activeTab !== 'resourcepacks'" class="my-5 w-full">
+      <app-resource-pack-panel />
     </div>
-    <div class="my-3 w-full">
-      <app-mod-panel />
-    </div>
-    <app-dependency-map class="w-full" />
   </div>
   <app-footer class="w-full" />
 </div>

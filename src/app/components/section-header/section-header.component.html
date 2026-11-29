@@ -1,0 +1,15 @@
+<div class="flex items-center justify-between pt-4">
+  <p class="text-lg font-bold dark:text-slate-100">
+    <button
+      type="button"
+      data-testid="section-toggle"
+      class="flex items-center space-x-2 text-left"
+      [attr.aria-expanded]="!collapsed"
+      (click)="toggle.emit()"
+    >
+      <span aria-hidden="true">{{ collapsed ? "▸" : "▾" }}</span>
+      <span>{{ label }}</span>
+    </button>
+  </p>
+  <ng-content />
+</div>

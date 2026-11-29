@@ -21,6 +21,7 @@ import { CurseforgeSupportService } from './services/curseforgeSupport.service';
 })
 export class AppComponent implements OnInit {
   title = 'Minecraft Mod Updater';
+  activeTab: 'mods' | 'resourcepacks' = 'mods';
 
   constructor(
     private meta: Meta,

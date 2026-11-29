@@ -773,4 +773,107 @@ describe('ModPanelComponent', () => {
       expect(component.unresolvedMods.length).toBe(0);
     });
   });
+
+  describe('items skipped to avoid the rate limit', () => {
+    const MC = { version: '1.21.1', selected: true, supported: true } as any;
+    const jars = (n: number) =>
+      Array.from({ length: n }, (_, i) => new File(['x'], `mod${i}.jar`));
+    const packHashes = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        hash: `h${i}`,
+        name: `pack mod ${i}`,
+        modpackFile: 'Pack',
+        cfFile: { id: i } as any
+      }));
+    let processItems: jasmine.Spy;
+    let runPipeline: jasmine.Spy;
+
+    beforeEach(() => {
+      component.mcVersions = [MC];
+      (component as any).itemCap = 10;
+      processItems = spyOn(component as any, 'processItems').and.returnValue([
+        of(true),
+        of(1)
+      ]);
+      runPipeline = spyOn(component as any, 'runPipeline');
+    });
+
+    it('processes up to the cap and queues the rest of both item kinds', async () => {
+      TestBed.inject(FilesService).setFiles(jars(8));
+      spyOn(component as any, 'processCurseforgePacks').and.resolveTo(
+        packHashes(12)
+      );
+
+      await component.updateMods();
+
+      const [files, hashes] = processItems.calls.mostRecent().args;
+      expect(files.length + hashes.length).toBe(10);
+      expect(component.skipped.size).toBe(10);
+      expect(component.skipped.files.length).toBeGreaterThan(0);
+      expect(component.skipped.hashes.length).toBeGreaterThan(0);
+      expect(component.skipped.hashes[0].cfFile).toBeDefined();
+      expect(component.skipped.hashes[0].modpackFile).toBe('Pack');
+    });
+
+    it('queues nothing when the run fits', async () => {
+      TestBed.inject(FilesService).setFiles(jars(4));
+      await component.updateMods();
+      expect(component.skipped.size).toBe(0);
+    });
+
+    it('"Scan these" takes at most the cap and leaves the rest', async () => {
+      component.skipped.add(jars(15), packHashes(10));
+
+      await component.scanSkipped();
+
+      const [files, hashes] = processItems.calls.mostRecent().args;
+      expect(files.length + hashes.length).toBe(10);
+      expect(component.skipped.size).toBe(15);
+      expect(runPipeline).toHaveBeenCalledTimes(1);
+    });
+
+    it('"Scan these" empties the queue when everything fits', async () => {
+      component.skipped.add(jars(3), packHashes(2));
+      await component.scanSkipped();
+      expect(component.skipped.size).toBe(0);
+    });
+
+    it('does nothing with an empty queue', async () => {
+      await component.scanSkipped();
+      expect(processItems).not.toHaveBeenCalled();
+    });
+
+    it('forgets the queue when the lists reset', () => {
+      component.skipped.add(jars(2), []);
+      component.resetLists();
+      expect(component.skipped.size).toBe(0);
+    });
+  });
+
+  describe('a mod first seen as a dependency', () => {
+    it('becomes a normal result when a later scan finds it directly', () => {
+      component.mcVersions = [
+        { version: '1.21.1', selected: true, supported: true } as any
+      ];
+      const project: any = { id: 'p1', title: 'Lib', project_type: 'mod' };
+      const version: any = { id: 'v1', game_versions: ['1.21.1'] };
+      component.availableMods = [
+        { project, versions: [version], isDependency: true }
+      ];
+      const file = new File(['x'], 'lib.jar');
+      (component as any).addToAvailableMods(project, [version], version, file);
+      expect(component.availableMods.length).toBe(1);
+      expect(component.availableMods[0].isDependency).toBeFalse();
+      expect(component.availableMods[0].originalFile).toBe(file);
+    });
+  });
+
+  describe('collapsing sections', () => {
+    it('starts expanded and toggles per section key', () => {
+      expect(component.collapse.isCollapsed('client-side')).toBeFalse();
+      component.collapse.toggle('client-side');
+      expect(component.collapse.isCollapsed('client-side')).toBeTrue();
+      expect(component.collapse.isCollapsed('unknown')).toBeFalse();
+    });
+  });
 });
