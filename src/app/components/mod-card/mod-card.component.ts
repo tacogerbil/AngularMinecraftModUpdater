@@ -12,6 +12,7 @@ import {
   OriginalVersion
 } from '../../libraries/original-version/original-version';
 import { Environment } from '../../libraries/environment/environment';
+import { isCurseforgeProjectUrl } from '../../libraries/cf-environment/cf-environment';
 import {
   environmentLabel,
   EnvironmentLabel
@@ -91,13 +92,21 @@ export class ModCardComponent {
     return this.selectedVersion.id.startsWith('github-');
   }
 
+  get isCurseforgeMod() {
+    return isCurseforgeProjectUrl(this.project?.project_url);
+  }
+
   get authorUrl() {
+    if (this.isCurseforgeMod) {
+      return `https://www.curseforge.com/members/${encodeURIComponent(this.selectedVersion.author_id)}/projects`;
+    }
     return this.isGitHubMod
       ? `https://github.com/${this.selectedVersion.author_id}`
       : `https://modrinth.com/user/${this.selectedVersion.author_id}`;
   }
 
   get authorLinkTitle() {
+    if (this.isCurseforgeMod) return "Open the Author's CurseForge Page";
     return this.isGitHubMod
       ? "Open the Author's GitHub Profile"
       : "Open the Author's Modrinth Page";

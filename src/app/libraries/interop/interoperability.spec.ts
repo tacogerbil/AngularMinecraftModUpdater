@@ -60,7 +60,9 @@ describe('Interoperability', () => {
         screenshots: [{ url: 'http://screenshot.url' }] as any
       };
 
-      const project = interop.convertCurseforgeToModrinthProject(mockCfMod as CurseforgeMod);
+      const project = interop.convertCurseforgeToModrinthProject(
+        mockCfMod as CurseforgeMod
+      );
 
       expect(project.id).toBe('12345');
       expect(project.slug).toBe('test-mod');
@@ -93,7 +95,9 @@ describe('Interoperability', () => {
         gameVersions: ['1.20.1', 'Fabric', 'Forge']
       };
 
-      const version = interop.convertCurseforgeToModrinthVersion(mockFile as CurseforgeFile);
+      const version = interop.convertCurseforgeToModrinthVersion(
+        mockFile as CurseforgeFile
+      );
 
       expect(version.id).toBe('9999');
       expect(version.project_id).toBe('12345');
@@ -107,23 +111,82 @@ describe('Interoperability', () => {
       expect(version.files[0].size).toBe(1024);
     });
 
+    it('should fall back to the forgecdn URL when downloadUrl is null', () => {
+      const file = {
+        id: 5555123,
+        modId: 1,
+        fileName: 'a b.jar',
+        downloadUrl: null,
+        fileFingerprint: 1,
+        gameVersions: []
+      } as unknown as CurseforgeFile;
+      const version = interop.convertCurseforgeToModrinthVersion(file);
+      expect(version.files[0].url).toBe(
+        'https://mediafilez.forgecdn.net/files/5555/123/a%20b.jar'
+      );
+    });
+
+    it('should pass the author name through and default to unknown', () => {
+      const file = {
+        id: 1,
+        modId: 1,
+        fileName: 'a.jar',
+        downloadUrl: 'http://x',
+        fileFingerprint: 1,
+        gameVersions: []
+      } as unknown as CurseforgeFile;
+      expect(
+        interop.convertCurseforgeToModrinthVersion(file, 'Alice').author_id
+      ).toBe('Alice');
+      expect(interop.convertCurseforgeToModrinthVersion(file).author_id).toBe(
+        'unknown'
+      );
+      expect(
+        interop.convertCurseforgeToModrinthVersions([file], 'Bob')[0].author_id
+      ).toBe('Bob');
+    });
+
     it('should convert CurseForge release types correctly', () => {
-      expect(interop.convertCurseforgeReleaseType(FileReleaseType.Release)).toBe('release');
-      expect(interop.convertCurseforgeReleaseType(FileReleaseType.Beta)).toBe('beta');
-      expect(interop.convertCurseforgeReleaseType(FileReleaseType.Alpha)).toBe('alpha');
+      expect(
+        interop.convertCurseforgeReleaseType(FileReleaseType.Release)
+      ).toBe('release');
+      expect(interop.convertCurseforgeReleaseType(FileReleaseType.Beta)).toBe(
+        'beta'
+      );
+      expect(interop.convertCurseforgeReleaseType(FileReleaseType.Alpha)).toBe(
+        'alpha'
+      );
     });
 
     it('should convert CurseForge dependency types correctly', () => {
-      expect(interop.convertCurseforgeDependencyType(DependencyType.RequiredDependency)).toBe('required');
-      expect(interop.convertCurseforgeDependencyType(DependencyType.OptionalDependency)).toBe('optional');
-      expect(interop.convertCurseforgeDependencyType(DependencyType.Incompatible)).toBe('incompatible');
+      expect(
+        interop.convertCurseforgeDependencyType(
+          DependencyType.RequiredDependency
+        )
+      ).toBe('required');
+      expect(
+        interop.convertCurseforgeDependencyType(
+          DependencyType.OptionalDependency
+        )
+      ).toBe('optional');
+      expect(
+        interop.convertCurseforgeDependencyType(DependencyType.Incompatible)
+      ).toBe('incompatible');
     });
 
     it('should convert CurseForge loaders to Modrinth loaders correctly', () => {
-      expect(interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.Fabric)).toBe(Loader.fabric);
-      expect(interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.Forge)).toBe(Loader.forge);
-      expect(interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.Quilt)).toBe(Loader.quilt);
-      expect(interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.NeoForge)).toBe(Loader.neoforge);
+      expect(
+        interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.Fabric)
+      ).toBe(Loader.fabric);
+      expect(
+        interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.Forge)
+      ).toBe(Loader.forge);
+      expect(
+        interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.Quilt)
+      ).toBe(Loader.quilt);
+      expect(
+        interop.convertCurseforgeLoaderToModrinthLoader(ModLoaderType.NeoForge)
+      ).toBe(Loader.neoforge);
     });
   });
 
@@ -160,7 +223,9 @@ describe('Interoperability', () => {
       expect(project.slug).toBe('test-owner-test-repo');
       expect(project.title).toBe('Test Title');
       expect(project.description).toBe('Custom config desc');
-      expect(project.project_url).toBe('https://github.com/test-owner/test-repo');
+      expect(project.project_url).toBe(
+        'https://github.com/test-owner/test-repo'
+      );
       expect(project.project_type).toBe(ProjectType.Mod);
       expect(project.downloads).toBe(500);
       expect(project.icon_url).toBe('http://custom-icon.png');
@@ -210,11 +275,15 @@ describe('Interoperability', () => {
         'sakura-ryoko/litematica'
       );
 
-      expect(version.id).toBe('github-installed-litematica-fabric-1.20.1-sakura.2.jar');
+      expect(version.id).toBe(
+        'github-installed-litematica-fabric-1.20.1-sakura.2.jar'
+      );
       expect(version.project_id).toBe('sakura-ryoko/litematica');
       expect(version.game_versions).toEqual(['1.20.1']);
       expect(version.version_number).toBe('installed');
-      expect(version.files[0].filename).toBe('litematica-fabric-1.20.1-sakura.2.jar');
+      expect(version.files[0].filename).toBe(
+        'litematica-fabric-1.20.1-sakura.2.jar'
+      );
     });
   });
 });

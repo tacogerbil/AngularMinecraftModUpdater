@@ -705,9 +705,15 @@ export class ModPanelComponent implements OnInit, OnDestroy {
     const modrinthProject =
       this.interoperability.convertCurseforgeToModrinthProject(mod);
     const modrinthVersions =
-      this.interoperability.convertCurseforgeToModrinthVersions(targetFiles);
+      this.interoperability.convertCurseforgeToModrinthVersions(
+        targetFiles,
+        mod.authors?.[0]?.name
+      );
     const modrinthVersion =
-      this.interoperability.convertCurseforgeToModrinthVersion(curseforgeFile);
+      this.interoperability.convertCurseforgeToModrinthVersion(
+        curseforgeFile,
+        mod.authors?.[0]?.name
+      );
 
     if (!this.curseforge.isAnnotatedError(changelog)) {
       modrinthVersions[0].changelog = changelog;
@@ -888,10 +894,14 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       this.interoperability.convertCurseforgeToModrinthProject(mod);
     return {
       project,
-      versions:
-        this.interoperability.convertCurseforgeToModrinthVersions(files),
-      installed:
-        this.interoperability.convertCurseforgeToModrinthVersion(installed),
+      versions: this.interoperability.convertCurseforgeToModrinthVersions(
+        files,
+        mod.authors?.[0]?.name
+      ),
+      installed: this.interoperability.convertCurseforgeToModrinthVersion(
+        installed,
+        mod.authors?.[0]?.name
+      ),
       loader: pick.loader,
       environment: classifyEnvironment({
         projectType: project.project_type,
@@ -940,12 +950,18 @@ export class ModPanelComponent implements OnInit, OnDestroy {
       if (!comparison) return;
 
       const versions =
-        this.interoperability.convertCurseforgeToModrinthVersions(downloadable);
+        this.interoperability.convertCurseforgeToModrinthVersions(
+          downloadable,
+          candidate.mod.authors?.[0]?.name
+        );
       // Changelog is loaded by the card when opened (saves a CF call per mod)
       mod.alternative = {
         site: 'curseforge',
         versions: this.annotateVersionStatus(
-          this.interoperability.convertCurseforgeToModrinthVersion(installed),
+          this.interoperability.convertCurseforgeToModrinthVersion(
+            installed,
+            candidate.mod.authors?.[0]?.name
+          ),
           versions as ExtendedVersion[],
           mcVersion.version
         )

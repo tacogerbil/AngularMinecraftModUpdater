@@ -86,7 +86,10 @@ function versionFor(
 ): ModrinthVersion {
   const base =
     entry.modrinthVersion ??
-    interop.convertCurseforgeToModrinthVersion(entry.file);
+    interop.convertCurseforgeToModrinthVersion(
+      entry.file,
+      entry.mod.authors?.[0]?.name
+    );
   const sha1 = sha1OfCurseforgeFile(entry.file);
   const matched =
     base.files.find((f) => f.hashes.sha1 === sha1) ?? base.files[0];

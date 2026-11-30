@@ -15,6 +15,7 @@ import {
 } from '../modrinth/types.modrinth';
 import { GitHubModInfo, GitHubVersion } from '../github/types.github';
 import { Loader } from '../../services/loader.service';
+import { forgecdnUrl } from '../curseforge/cf-pack';
 
 export class Interoperability {
   /**
@@ -63,30 +64,34 @@ export class Interoperability {
   /**
    * Converts Curseforge file data to Modrinth versions format
    * @param curseforgeFiles The Curseforge files
+   * @param author Optional author name of the mod
    * @public
    */
   public convertCurseforgeToModrinthVersions(
-    curseforgeFiles: CurseforgeFile[]
+    curseforgeFiles: CurseforgeFile[],
+    author?: string
   ): ModrinthVersion[] {
     return curseforgeFiles.map((file) =>
-      this.convertCurseforgeToModrinthVersion(file)
+      this.convertCurseforgeToModrinthVersion(file, author)
     );
   }
 
   /**
    * Converts a Curseforge file to Modrinth version format
    * @param curseforgeFile The Curseforge file
+   * @param author Optional author name of the mod
    * @public
    */
   public convertCurseforgeToModrinthVersion(
-    curseforgeFile: CurseforgeFile
+    curseforgeFile: CurseforgeFile,
+    author?: string
   ): ModrinthVersion {
     return {
       requested_status: null,
       status: Status.Approved,
       id: curseforgeFile.id.toString(),
       project_id: curseforgeFile.modId.toString(),
-      author_id: 'unknown',
+      author_id: author || 'unknown',
       featured: false,
       name: curseforgeFile.displayName,
       version_number: curseforgeFile.fileName,
@@ -100,7 +105,9 @@ export class Interoperability {
       ),
       files: [
         {
-          url: curseforgeFile.downloadUrl,
+          url:
+            curseforgeFile.downloadUrl ||
+            forgecdnUrl(curseforgeFile.id, curseforgeFile.fileName),
           filename: curseforgeFile.fileName,
           primary: true,
           size: curseforgeFile.fileLength,

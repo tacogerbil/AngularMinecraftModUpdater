@@ -22,4 +22,17 @@ describe('ModCardComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('links CurseForge authors to their CurseForge member page', () => {
+    component.project = {
+      project_url: 'https://www.curseforge.com/minecraft/mc-mods/x'
+    } as any;
+    component.versions = [
+      { id: '1', author_id: 'Al ice', selected: true }
+    ] as any;
+    expect(component.authorUrl).toBe(
+      'https://www.curseforge.com/members/Al%20ice/projects'
+    );
+    expect(component.authorLinkTitle).toBe("Open the Author's CurseForge Page");
+  });
 });
