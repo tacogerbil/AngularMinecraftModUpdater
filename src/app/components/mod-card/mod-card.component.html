@@ -267,6 +267,13 @@
           <span class="">{{ selectedVersion.downloads | shortNumber }}</span>
           downloads
         </p>
+        <button
+          type="button"
+          (click)="showRequirements()"
+          class="text-sm font-medium text-blue-500 hover:text-blue-700 hover:underline"
+        >
+          Requirements
+        </button>
         <a
           href="{{ selectedVersion.files[0].url }}"
           class="text-sm font-medium text-blue-500 hover:text-blue-700 hover:underline"
@@ -291,6 +298,7 @@
         }
       </div>
     </div>
+    <ng-container *ngTemplateOutlet="reqPanel" />
     @if (showChangelog) {
       <div @slideInOut class="overflow-y-clip pt-2">
         <h4 class="text-2xl font-bold">Changelog:</h4>
@@ -446,16 +454,27 @@
         downloads
       </p>
       <div class="flex justify-between">
-        <a
-          [href]="fileUrl"
-          class="text-sm font-medium text-blue-500 hover:text-blue-700 hover:underline"
-          >Download</a
-        >
+        <span class="flex gap-x-3">
+          <button
+            type="button"
+            (click)="showRequirements()"
+            class="text-sm font-medium text-blue-500 hover:text-blue-700 hover:underline"
+          >
+            Requirements
+          </button>
+          <a
+            [href]="fileUrl"
+            class="text-sm font-medium text-blue-500 hover:text-blue-700 hover:underline"
+            >Download</a
+          >
+        </span>
         <app-mod-status-label
           [status]="selectedVersion.versionStatus"
           [view]="view"
         />
       </div>
+
+      <ng-container *ngTemplateOutlet="reqPanel" />
 
       @if (otherSite) {
         <div class="flex flex-col text-xs">
@@ -477,3 +496,32 @@
     </div>
   </div>
 }
+
+<ng-template #reqPanel>
+  @if (requirements; as req) {
+    <div
+      class="mt-2 flex flex-col gap-y-1 text-sm text-gray-700 dark:text-slate-200"
+    >
+      @switch (req.status) {
+        @case ("loading") {
+          <span>Reading…</span>
+        }
+        @case ("error") {
+          <span class="text-amber-600 dark:text-amber-400">{{
+            req.message
+          }}</span>
+        }
+        @case ("ok") {
+          @for (line of req.lines; track line.label) {
+            <span
+              ><span class="font-medium">{{ line.label }}:</span>
+              {{ line.text }}</span
+            >
+          } @empty {
+            <span>This jar declares no requirements.</span>
+          }
+        }
+      }
+    </div>
+  }
+</ng-template>

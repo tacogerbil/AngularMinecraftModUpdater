@@ -17,6 +17,10 @@ import {
   environmentLabel,
   EnvironmentLabel
 } from '../../libraries/environment/environment-label';
+import {
+  loadRequirements,
+  RequirementsState
+} from '../../libraries/jar-requirements/requirements-loader';
 import { animate, style, transition, trigger } from '@angular/animations';
 
 @Component({
@@ -57,6 +61,10 @@ export class ModCardComponent {
 
   showChangelog = false;
   private curseforge = inject(CurseforgeService);
+  /** Requirements results by file URL (memory only). */
+  private requirementsCache = new Map<string, RequirementsState>();
+  /** File URL whose requirements panel is open; null when closed. */
+  private requirementsOpenFor: string | null = null;
 
   get selectedVersion(): ExtendedVersion {
     return this.versions.find((v) => v.selected)!;
@@ -86,6 +94,22 @@ export class ModCardComponent {
       this.selectedVersion.files.find((f) => f.primary) ||
       this.selectedVersion.files[0]
     ).url;
+  }
+
+  /** State to show in the requirements panel, or null when it is hidden. */
+  get requirements(): RequirementsState | null {
+    const url = this.requirementsOpenFor;
+    if (!url || url !== this.fileUrl) return null;
+    return this.requirementsCache.get(url) ?? null;
+  }
+
+  /** Reads the selected jar's declared requirements (cached per URL). */
+  async showRequirements() {
+    const url = this.fileUrl;
+    this.requirementsOpenFor = url;
+    if (this.requirementsCache.get(url)?.status === 'ok') return;
+    this.requirementsCache.set(url, { status: 'loading' });
+    this.requirementsCache.set(url, await loadRequirements(url));
   }
 
   get isGitHubMod() {
